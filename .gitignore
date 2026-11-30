@@ -18,3 +18,7 @@ index.production-sync.html
 # Production backups and generated migration artifacts stay local.
 backups/
 generated/
+
+# Browser test artifacts
+/playwright-report/
+/test-results/

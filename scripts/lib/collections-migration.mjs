@@ -398,6 +398,8 @@ export function buildMigrationModel(input) {
       legacy_language: legacyLanguage,
       legacy_topic: String(data.topic || ''),
       description: String(data.description || ''),
+      ...(data.rating == null ? {} : { rating: data.rating }),
+      ...(data.murmurs?.length ? { murmurs: data.murmurs } : {}),
       emoji: String(data.emoji || ''),
       status: ['backlog', 'active', 'completed'].includes(data.status) ? data.status : 'backlog',
       completed_at: data.completed_at ? iso(data.completed_at, '') : '',
@@ -476,8 +478,8 @@ export function buildMigrationModel(input) {
       ...(compatibilityGroupByType.has(id) ? { group: compatibilityGroupByType.get(id) } : {}),
     })),
     tags: tags.map(({ id, name, emoji = '' }) => ({ id, name, emoji })),
-    decks: decks.map(({ id, name, emoji = '', description = '', created_at, updated_at }) => ({
-      id, name, emoji, description, created_at, updated_at,
+    decks: decks.map(({ id, name, emoji = '', description = '', cover_color, created_at, updated_at }) => ({
+      id, name, emoji, description, ...(cover_color ? { cover_color } : {}), created_at, updated_at,
     })),
   };
   const compatibilityObjects = [
@@ -547,13 +549,13 @@ function upsertDefinition(table, item, revision, timestamp, includeDescription =
   const createdAt = includeDescription ? item.created_at || timestamp : timestamp;
   const updatedAt = includeDescription ? item.updated_at || createdAt : timestamp;
   const columns = includeDescription
-    ? 'id,name,normalized_name,emoji,description,revision,created_at,updated_at,deleted_at,merged_into_id'
+    ? 'id,name,normalized_name,emoji,description,cover_color,revision,created_at,updated_at,deleted_at,merged_into_id'
     : `id,name,normalized_name${table === 'collection_languages' ? '' : ',emoji'},revision,created_at,updated_at,deleted_at,merged_into_id`;
   const values = includeDescription
-    ? [item.id, item.name, normalizeName(item.name), item.emoji || '', item.description || '', revision, createdAt, updatedAt, null, null]
+    ? [item.id, item.name, normalizeName(item.name), item.emoji || '', item.description || '', item.cover_color ?? null, revision, createdAt, updatedAt, null, null]
     : [item.id, item.name, normalizeName(item.name), ...(table === 'collection_languages' ? [] : [item.emoji || '']), revision, timestamp, timestamp, null, null];
   const updates = includeDescription
-    ? 'name=excluded.name,normalized_name=excluded.normalized_name,emoji=excluded.emoji,description=excluded.description,updated_at=excluded.updated_at'
+    ? 'name=excluded.name,normalized_name=excluded.normalized_name,emoji=excluded.emoji,description=excluded.description,cover_color=excluded.cover_color,updated_at=excluded.updated_at'
     : `name=excluded.name,normalized_name=excluded.normalized_name${table === 'collection_languages' ? '' : ',emoji=excluded.emoji'},updated_at=excluded.updated_at`;
   return `INSERT INTO ${table} (${columns}) VALUES (${values.map(sql).join(',')})
 ON CONFLICT(id) DO UPDATE SET ${updates},revision=excluded.revision,deleted_at=NULL,merged_into_id=NULL
@@ -619,6 +621,7 @@ export function migrationTargetRows(model) {
       normalized_name: normalizeName(item.name),
       emoji: item.emoji || '',
       description: item.description || '',
+      cover_color: item.cover_color ?? null,
       revision: model.settingsRevision,
       created_at: item.created_at || model.generatedAt,
       updated_at: item.updated_at || item.created_at || model.generatedAt,
@@ -638,6 +641,8 @@ export function migrationTargetRows(model) {
       emoji: resource.emoji,
       status: resource.status,
       completed_at: resource.completed_at,
+      rating: resource.rating ?? null,
+      murmurs_json: resource.murmurs?.length ? JSON.stringify(resource.murmurs) : null,
       revision: resource.revision,
       created_at: resource.created_at,
       updated_at: resource.updated_at,
@@ -760,10 +765,10 @@ function targetRowsMatchSql(migrationVersion) {
     ['tag', 'collection_tags', 'actual.id=expected.primary_id', 'actual.deleted_at IS NULL',
       ['name', 'normalized_name', 'emoji', 'revision', 'created_at', 'updated_at', 'deleted_at', 'merged_into_id']],
     ['deck', 'collection_decks', 'actual.id=expected.primary_id', 'actual.deleted_at IS NULL',
-      ['name', 'normalized_name', 'emoji', 'description', 'revision', 'created_at', 'updated_at', 'deleted_at', 'merged_into_id']],
+      ['name', 'normalized_name', 'emoji', 'description', 'cover_color', 'revision', 'created_at', 'updated_at', 'deleted_at', 'merged_into_id']],
     ['resource', 'collection_resources', 'actual.id=expected.primary_id', '1=1',
       ['name', 'url', 'type_id', 'language_id', 'legacy_language', 'legacy_topic', 'description', 'emoji',
-        'status', 'completed_at', 'revision', 'created_at', 'updated_at', 'deleted_at']],
+        'status', 'completed_at', 'rating', 'murmurs_json', 'revision', 'created_at', 'updated_at', 'deleted_at']],
     ['resource_tag', 'collection_resource_tags',
       'actual.resource_id=expected.primary_id AND actual.tag_id=expected.secondary_id', 'actual.deleted_at IS NULL',
       ['revision', 'created_at', 'updated_at', 'deleted_at']],
@@ -932,18 +937,18 @@ export function renderBackfillSql(model) {
     const values = [
       resource.id, resource.name, resource.url, resource.type_id, resource.language_id,
       resource.legacy_language, resource.legacy_topic, resource.description, resource.emoji,
-      resource.status, resource.completed_at, resource.revision, resource.created_at,
+      resource.status, resource.completed_at, resource.rating ?? null, resource.murmurs?.length ? JSON.stringify(resource.murmurs) : null, resource.revision, resource.created_at,
       resource.updated_at, resource.deleted_at,
     ];
     statements.push(`INSERT INTO collection_resources
       (id,name,url,type_id,language_id,legacy_language,legacy_topic,description,emoji,status,
-       completed_at,revision,created_at,updated_at,deleted_at)
+       completed_at,rating,murmurs_json,revision,created_at,updated_at,deleted_at)
       VALUES (${values.map(sql).join(',')})
       ON CONFLICT(id) DO UPDATE SET
         name=excluded.name,url=excluded.url,type_id=excluded.type_id,language_id=excluded.language_id,
         legacy_language=excluded.legacy_language,legacy_topic=excluded.legacy_topic,
         description=excluded.description,emoji=excluded.emoji,status=excluded.status,
-        completed_at=excluded.completed_at,revision=excluded.revision,created_at=excluded.created_at,
+        completed_at=excluded.completed_at,rating=excluded.rating,murmurs_json=excluded.murmurs_json,revision=excluded.revision,created_at=excluded.created_at,
         updated_at=excluded.updated_at,deleted_at=excluded.deleted_at
       WHERE collection_resources.revision < excluded.revision;`);
     for (const tagId of resource.tag_ids) {

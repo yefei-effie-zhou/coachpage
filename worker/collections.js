@@ -80,21 +80,22 @@ function taxonomyUpsert(db, table, items, revision, timestamp) {
     normalized_name: normalizeCollectionName(item.name),
     emoji: item.emoji || "",
     description: String(item.description || "").slice(0, 500),
+    cover_color: item.cover_color ?? null, paper_style: item.paper_style ?? null,
     revision,
     created_at: table === "collection_decks" ? item.created_at || timestamp : timestamp,
     updated_at: table === "collection_decks" ? item.updated_at || item.created_at || timestamp : timestamp,
   }));
   if (table === "collection_decks") {
     return db.prepare(`INSERT INTO collection_decks
-      (id,name,normalized_name,emoji,description,revision,created_at,updated_at,deleted_at,merged_into_id)
+      (id,name,normalized_name,emoji,description,cover_color,paper_style,revision,created_at,updated_at,deleted_at,merged_into_id)
       SELECT json_extract(value,'$.id'),json_extract(value,'$.name'),
         json_extract(value,'$.normalized_name'),json_extract(value,'$.emoji'),
-        json_extract(value,'$.description'),json_extract(value,'$.revision'),
+        json_extract(value,'$.description'),json_extract(value,'$.cover_color'),json_extract(value,'$.paper_style'),json_extract(value,'$.revision'),
         json_extract(value,'$.created_at'),json_extract(value,'$.updated_at'),NULL,NULL
       FROM json_each(?) WHERE 1
       ON CONFLICT(id) DO UPDATE SET
         name=excluded.name,normalized_name=excluded.normalized_name,emoji=excluded.emoji,
-        description=excluded.description,revision=excluded.revision,updated_at=excluded.updated_at,
+        description=excluded.description,cover_color=excluded.cover_color,paper_style=excluded.paper_style,revision=excluded.revision,updated_at=excluded.updated_at,
         deleted_at=NULL,merged_into_id=NULL`)
       .bind(JSON.stringify(payload));
   }
@@ -170,6 +171,9 @@ export function collectionResourcesStatements(db, changes, revision, timestamp =
     description: data.description || "",
     emoji: data.emoji || "",
     status: data.status || "backlog",
+    rating: data.rating ?? null,
+    murmurs: data.murmurs?.length ? data.murmurs : null,
+    paper_style: data.paper_style ?? null,
     completed_at: data.completed_at || "",
     created_at: data.created_at || timestamp,
     updated_at: data.updated_at || timestamp,
@@ -180,11 +184,11 @@ export function collectionResourcesStatements(db, changes, revision, timestamp =
   return collectionJsonPayloads(payload).flatMap(input => [
     db.prepare(`INSERT INTO collection_resources
       (id,name,url,type_id,language_id,legacy_language,legacy_topic,description,emoji,status,
-       completed_at,revision,created_at,updated_at,deleted_at)
+       completed_at,rating,murmurs_json,paper_style,revision,created_at,updated_at,deleted_at)
       SELECT json_extract(value,'$.id'),json_extract(value,'$.name'),json_extract(value,'$.url'),
         json_extract(value,'$.type'),json_extract(value,'$.language_id'),json_extract(value,'$.legacy_language'),
         json_extract(value,'$.topic'),json_extract(value,'$.description'),json_extract(value,'$.emoji'),
-        json_extract(value,'$.status'),json_extract(value,'$.completed_at'),?,
+        json_extract(value,'$.status'),json_extract(value,'$.completed_at'),json_extract(value,'$.rating'),json_extract(value,'$.murmurs'),json_extract(value,'$.paper_style'),?,
         json_extract(value,'$.created_at'),json_extract(value,'$.updated_at'),
         CASE WHEN json_extract(value,'$.deleted') THEN ? ELSE NULL END
       FROM json_each(?) WHERE 1
@@ -192,7 +196,7 @@ export function collectionResourcesStatements(db, changes, revision, timestamp =
         name=excluded.name,url=excluded.url,type_id=excluded.type_id,language_id=excluded.language_id,
         legacy_language=excluded.legacy_language,legacy_topic=excluded.legacy_topic,
         description=excluded.description,emoji=excluded.emoji,status=excluded.status,
-        completed_at=excluded.completed_at,revision=excluded.revision,updated_at=excluded.updated_at,
+        completed_at=excluded.completed_at,rating=excluded.rating,murmurs_json=excluded.murmurs_json,paper_style=excluded.paper_style,revision=excluded.revision,updated_at=excluded.updated_at,
         deleted_at=excluded.deleted_at`)
       .bind(revision, timestamp, input),
     db.prepare(`UPDATE collection_resource_tags SET deleted_at=?,updated_at=?,revision=?
@@ -286,7 +290,9 @@ export async function collectionStatementsForSyncOperation(db, {
     return { runtime, statements: [] };
   }
   const timestamp = nowIso();
-  const statements = op.entity === "settings"
+  const taxonomyChanged = op.entity === "settings" && (!previousData ||
+    ["languages", "types", "tags", "decks", "groups"].some(key => canonicalJson(previousData[key]) !== canonicalJson(data?.[key])));
+  const statements = taxonomyChanged
     ? collectionSettingsStatements(db, previousData, data, revision, timestamp)
     : op.entity === "resource"
       ? collectionResourceStatements(db, data, revision, { deleted, timestamp })
@@ -325,6 +331,7 @@ export async function canonicalCollectionsSnapshot(db) {
     throw new CollectionError(503, "collections_stale", "Collections 投影落后于兼容数据，必须重新迁移并验证后才能启用。");
   }
   const settingsRow = rows(result[1])[0];
+  const order = settingsRow ? JSON.parse(settingsRow.data).manual_order : undefined;
   const active = list => rows(list).filter(item => !item.deleted_at);
   const groupByType = new Map(rows(result[7]).map(item => [item.type_id, item.group_id]));
   const groups = rows(result[6]).map(item => {
@@ -333,14 +340,15 @@ export async function canonicalCollectionsSnapshot(db) {
   const settings = {
     id: "resources",
     schema_version: 4,
+    ...(order ? { manual_order: order } : {}),
     languages: active(result[2]).map(({ id, name }) => ({ id, name })),
     groups,
     types: active(result[3]).map(({ id, name, emoji }) => ({
       id, name, emoji, ...(groupByType.has(id) ? { group: groupByType.get(id) } : {}),
     })),
     tags: active(result[4]).map(({ id, name, emoji }) => ({ id, name, emoji })),
-    decks: active(result[5]).map(({ id, name, emoji, description, created_at, updated_at }) => ({
-      id, name, emoji, description, created_at, updated_at,
+    decks: active(result[5]).map(({ id, name, emoji, description, cover_color, paper_style, created_at, updated_at }) => ({
+      id, name, emoji, description, ...(cover_color ? { cover_color } : {}), ...(paper_style ? { paper_style } : {}), created_at, updated_at,
     })),
   };
   const languageNames = new Map(settings.languages.map(item => [item.id, item.name]));
@@ -385,6 +393,9 @@ export async function canonicalCollectionsSnapshot(db) {
         tag_ids: tags.get(row.id) || [],
         deck_ids: decks.get(row.id) || [],
         status: row.status,
+        ...(row.rating == null ? {} : { rating: row.rating }),
+        ...(row.paper_style ? { paper_style: row.paper_style } : {}),
+        ...(row.murmurs_json ? { murmurs: JSON.parse(row.murmurs_json) } : {}),
         completed_at: row.completed_at,
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -416,6 +427,7 @@ function semanticProjectionData(entity, value) {
     return {
       id: "resources",
       schema_version: Math.max(4, Number(data.schema_version) || 0),
+      ...(data.manual_order ? { manual_order: data.manual_order } : {}),
       languages: byId((data.languages || []).map(item => ({ id: item.id, name: item.name }))),
       groups: byId((data.groups || []).map(item => ({ ...item }))),
       types: byId((data.types || []).map(item => ({
@@ -424,7 +436,7 @@ function semanticProjectionData(entity, value) {
       tags: byId((data.tags || []).map(item => ({ id: item.id, name: item.name, emoji: item.emoji || "" }))),
       decks: byId((data.decks || []).map(item => ({
         id: item.id, name: item.name, emoji: item.emoji || "", description: item.description || "",
-        created_at: item.created_at, updated_at: item.updated_at,
+        cover_color: item.cover_color ?? null, paper_style: item.paper_style ?? null, created_at: item.created_at, updated_at: item.updated_at,
       }))),
     };
   }
@@ -442,6 +454,9 @@ function semanticProjectionData(entity, value) {
       tag_ids: [...new Set(data.tag_ids || [])].sort(),
       deck_ids: [...new Set(data.deck_ids || [])].sort(),
       status: data.status || "backlog",
+      rating: data.rating ?? null,
+      murmurs: data.murmurs ?? [],
+      paper_style: data.paper_style ?? null,
       completed_at: data.completed_at || "",
       created_at: data.created_at,
       updated_at: data.updated_at,

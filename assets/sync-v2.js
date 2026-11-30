@@ -154,6 +154,20 @@ function orderedOutbox(state) {
   return values.sort((a, b) => a.entry.order - b.entry.order);
 }
 
+function outboxBlocker(state) {
+  const item = orderedOutbox(state)[0];
+  if (!item) return null;
+  const { entry } = item;
+  if (state.epochChanged || entry.epoch !== null && entry.epoch !== state.epoch) return 'baseline-changed';
+  if (entry.conflictId) return 'conflict';
+  if (entry.paused) return 'paused';
+  if (entry.after) return state.queue.some(parent => parent.token === entry.after) ? 'waiting-for-predecessor' : 'missing-predecessor';
+  return null;
+}
+
+// Identifiers from imported backups may contain user text. Only export generated UUIDs.
+const diagnosticId = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : null;
+
 function projection(state, entity, id) {
   let object = copy(state.base[keyOf(entity, id)] || null);
   for (const item of orderedOutbox(state)) {
@@ -173,7 +187,7 @@ function addEntry(state, entity, id, kind, patch, base) {
   const previous = state.queue.filter(entry => !entry.paused && entry.entity === entity && entry.id === id &&
     (entry.epoch === null || entry.epoch === state.epoch)).at(-1);
   const entry = { token: uuid(), entity, id, kind, patch: copy(patch), base: copy(base),
-    order: state.nextOrder++,
+    order: state.nextOrder++, createdAt: Date.now(),
     after: previous?.token || null, epoch: state.epoch, paused: false, op: null, conflictId: null };
   state.queue.push(entry);
   for (const item of Object.values(state.conflicts)) {
@@ -205,6 +219,17 @@ function mergeSettingsArray(baseValue, localValue, remoteValue) {
   return order.map(id => merged.get(id));
 }
 
+function mergeManualOrder(before = {}, local = {}, remote = {}) {
+  const merged = { ...remote };
+  for (const key of new Set([...Object.keys(before), ...Object.keys(local)])) {
+    if (equal(before[key], local[key])) continue;
+    if (!equal(before[key], remote[key]) && !equal(local[key], remote[key])) return null;
+    if (local[key] === undefined) delete merged[key];
+    else merged[key] = local[key];
+  }
+  return merged;
+}
+
 function safeRebase(entry, remote) {
   if (!entry.base || !remote || entry.kind === 'create') return false;
   if (entry.kind === 'restore' ? !remote.deleted : remote.deleted) return false;
@@ -215,8 +240,9 @@ function safeRebase(entry, remote) {
   if (entry.entity !== 'settings') return Object.keys(entry.patch).every(key => equal(old[key], next[key]));
   for (const key of Object.keys(entry.patch)) {
     if (equal(old[key], next[key])) continue;
-    if (!['languages', 'groups', 'types', 'tags', 'decks'].includes(key)) return false;
-    const merged = mergeSettingsArray(old[key] || [], entry.patch[key], next[key] || []);
+    if (!['languages', 'groups', 'types', 'tags', 'decks', 'manual_order'].includes(key)) return false;
+    const merged = key === 'manual_order' ? mergeManualOrder(old[key], entry.patch[key], next[key])
+      : mergeSettingsArray(old[key] || [], entry.patch[key], next[key] || []);
     if (!merged) return false;
     entry.patch[key] = merged;
   }
@@ -236,6 +262,11 @@ function rebaseProvisionalSettings(entry, remote) {
     const values = mergeSettingsArray([], local[key] || [], remote.data[key] || []);
     if (!values) return false;
     merged[key] = values;
+  }
+  if (local.manual_order) {
+    const order = mergeManualOrder({}, local.manual_order, remote.data.manual_order);
+    if (!order) return false;
+    merged.manual_order = order;
   }
   merged.schema_version = Math.max(Number(local.schema_version) || 0, Number(remote.data.schema_version) || 0, 4);
   entry.kind = 'patch';
@@ -275,6 +306,9 @@ function legacyComparable(entity, value, other, settings) {
     data.annotations ??= [];
   }
   if (entity === 'resource') {
+    if (data.paper_style == null) delete data.paper_style;
+    if (data.rating == null) delete data.rating;
+    if (Array.isArray(data.murmurs) && !data.murmurs.length) delete data.murmurs;
     for (const field of ['url', 'topic', 'description', 'emoji', 'completed_at']) data[field] ??= '';
     for (const field of ['tag_ids', 'deck_ids']) data[field] = [...new Set(Array.isArray(data[field]) ? data[field] : [])];
     data.type ??= 'website';
@@ -322,7 +356,7 @@ function candidateSubmission(entity, data) {
   const fields = {
     card: ['text', 'sentence', 'meaning', 'note', 'level', 'next_review', 'language', 'created_at'],
     document: ['document_date', 'title', 'html', 'video_url', 'audio_url', 'annotations', 'language', 'created_at'],
-    resource: ['name', 'url', 'type', 'language_id', 'legacy_language', 'topic', 'description', 'emoji', 'tag_ids', 'deck_ids', 'status', 'completed_at', 'created_at'],
+    resource: ['name', 'url', 'type', 'language_id', 'legacy_language', 'topic', 'description', 'emoji', 'tag_ids', 'deck_ids', 'status', 'completed_at', 'rating', 'murmurs', 'paper_style', 'created_at'],
   };
   if (!fields[entity] || Object.keys(values).some(key => !fields[entity].includes(key))) {
     throw new Error('这份旧内容含有无法识别的字段，已保留原备份，未覆盖现有内容。');
@@ -417,11 +451,13 @@ function backupSettings(value) {
   if (!record(value)) return null;
   const fields = [['languages', 'resourceLanguages'], ['groups', 'resourceGroups'], ['types', 'resourceTypes'], ['tags', 'resourceTags'], ['decks', 'resourceDecks']];
   if (!fields.some(([key, alias]) => Array.isArray(value[key]) || Array.isArray(value[alias]))) return null;
-  return Object.fromEntries(fields.map(([key, alias]) => [key, (value[key] ?? value[alias] ?? []).map((item, index) => {
+  const settings = Object.fromEntries(fields.map(([key, alias]) => [key, (value[key] ?? value[alias] ?? []).map((item, index) => {
     if (typeof item === 'string') return { id: `legacy-${key}-${index}`, name: item };
     if (!record(item)) throw new TypeError('备份配置项必须是名称或对象。');
     return { ...copy(item), id: typeof item.id === 'string' && item.id ? item.id : `legacy-${key}-${index}` };
   })]));
+  if (record(value.manual_order)) settings.manual_order = copy(value.manual_order);
+  return settings;
 }
 
 function settingsRecovery(beforeValue, afterValue) {
@@ -1043,6 +1079,8 @@ export class NotebookSync {
   status() {
     const state = this._state;
     return {
+      lastSuccessfulAt: state.lastSuccessfulAt || 0,
+      blocker: outboxBlocker(state),
       pending: state.queue.length + (state.commands?.length || 0),
       operations: state.queue.length,
       commands: state.commands?.length || 0,
@@ -1059,6 +1097,59 @@ export class NotebookSync {
       error: state.error,
       epochChanged: state.epochChanged,
     };
+  }
+
+  syncDiagnostics() {
+    const state = this._state;
+    const queue = orderedOutbox(state);
+    return {
+      lastSuccessfulAt: state.lastSuccessfulAt || null,
+      blocker: outboxBlocker(state),
+      pending: queue.map(({ type, entry }) => {
+        const remote = state.base[keyOf(entry.entity, entry.id)];
+        return {
+          type, entity: ENTITIES.has(entry.entity) ? entry.entity : null,
+          entityId: diagnosticId(entry.id), mutationId: diagnosticId(entry.op?.opId),
+          queueId: diagnosticId(entry.token), operation: ['create','patch','delete','restore'].includes(entry.kind) ? entry.kind : null,
+          localBaseRevision: entry.base?.revision ?? null, remoteRevision: remote?.revision ?? null,
+          remoteDeleted: remote?.deleted ?? null, createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : null,
+          attempts: Number.isSafeInteger(entry.attempts) ? entry.attempts : 0,
+          lastAttemptAt: Number.isFinite(entry.lastAttemptAt) ? entry.lastAttemptAt : null,
+          lastHttpStatus: Number.isInteger(entry.lastHttpStatus) ? entry.lastHttpStatus : null,
+          lastResult: ['Sending or response not recorded', 'Request rejected', 'Network or acknowledgement error', 'Invalid acknowledgement']
+            .includes(entry.lastResult) ? entry.lastResult : null,
+          acknowledgement: entry.op ? 'Not verified; retry uses the same mutation ID' : 'Not sent',
+          predecessorId: diagnosticId(entry.after), recoveryId: diagnosticId(entry.conflictId),
+          relatedCandidates: Object.values(state.candidates).filter(candidate =>
+            candidate.entityId === entry.id && candidate.entity === entry.entity).map(candidate => diagnosticId(candidate.id)),
+        };
+      }),
+      activeRecovery: [...Object.values(state.conflicts), ...Object.values(state.candidates)].map(entry => ({
+        id: diagnosticId(entry.id), entity: ENTITIES.has(entry.entity) ? entry.entity : null,
+        entityId: diagnosticId(entry.entityId), queueId: diagnosticId(entry.entryId),
+        kind: entry.entryId ? 'conflict' : 'candidate',
+        reason: ['revision_conflict','reference_conflict','op_id_conflict','operation_rejected','missing','epoch_changed','missing_predecessor']
+          .includes(entry.reason) ? entry.reason : 'other',
+      })),
+      archivedRecoveryCount: (state.preservedCandidates || []).length + (state.archivedCommands || []).length + (state.epochBackups || []).length,
+    };
+  }
+
+  async _recordOutboxAttempt(sent, type, error) {
+    await this._transaction(state => {
+      const entries = type === 'command' ? state.commands : state.queue;
+      const entry = entries?.find(item => item.token === sent.token && item.op?.opId === sent.op.opId);
+      if (!entry) return;
+      if (error === undefined) {
+        entry.attempts = (entry.attempts || 0) + 1;
+        entry.lastAttemptAt = Date.now();
+        entry.lastHttpStatus = null;
+        entry.lastResult = 'Sending or response not recorded';
+      } else {
+        entry.lastHttpStatus = Number.isInteger(error.status) && error.status > 0 ? error.status : null;
+        entry.lastResult = error.invalidAck ? 'Invalid acknowledgement' : entry.lastHttpStatus ? 'Request rejected' : 'Network or acknowledgement error';
+      }
+    });
   }
 
   details() {
@@ -1179,6 +1270,8 @@ export class NotebookSync {
             name: item.name,
             ...(typeof item.emoji === 'string' ? { emoji: item.emoji } : {}),
             ...(key === 'decks' && typeof item.description === 'string' ? { description: item.description } : {}),
+            ...(key === 'decks' && typeof item.paper_style === 'string' ? { paper_style: item.paper_style } : {}),
+            ...(key === 'decks' && typeof item.cover_color === 'string' ? { cover_color: item.cover_color } : {}),
           };
           if (key === 'types') {
             const group = Object.hasOwn(selected.typeGroups || {}, id) ? selected.typeGroups[id] : null;
@@ -1215,6 +1308,16 @@ export class NotebookSync {
       validateSettings(settings);
       const collectionKeys = ['languages', 'groups', 'types', 'tags', 'decks'];
       const patch = Object.fromEntries(collectionKeys.filter(key => !equal(settings[key], base?.data[key] || [])).map(key => [key, settings[key]]));
+      if (!source.asCopy && source.settings.manual_order && !base?.data.manual_order) {
+        const order = source.settings.manual_order;
+        patch.manual_order = Object.fromEntries(Object.entries(order).flatMap(([scope, ids]) => {
+          if (!Array.isArray(ids)) return [];
+          if (scope === 'desk') return [['desk', [...new Set(ids.map(id => mappings.decks.get(id) || id))]]];
+          if (scope === 'unsorted') return [[scope, ids]];
+          const deck = scope.startsWith('deck:') && (mappings.decks.get(scope.slice(5)) || scope.slice(5));
+          return deck ? [['deck:' + deck, ids]] : [];
+        }));
+      }
       if ((base?.data.schema_version || 0) < 4) patch.schema_version = 4;
       if (Object.keys(patch).length) addEntry(state, 'settings', 'resources', base ? 'patch' : 'create', patch, base);
       const result = Object.fromEntries(Object.entries(mappings).map(([key, value]) => [key, Object.fromEntries(value)]));
@@ -1343,6 +1446,7 @@ export class NotebookSync {
       entry.base = copy(remote);
       entry.epoch = state.epoch;
       entry.paused = false;
+      entry.after = null;
       entry.op = null;
       entry.conflictId = null;
     });
@@ -1386,8 +1490,33 @@ export class NotebookSync {
   async _nextOutbox() {
     return this._transaction(state => {
       if (!state.ready || state.epochChanged) return null;
-      const item = orderedOutbox(state).find(({ entry }) => entry.epoch === state.epoch);
-      if (!item || item.entry.paused) return null;
+      const ordered = orderedOutbox(state);
+      let item = ordered[0];
+      if (!item) return null;
+      // A blocked document or card must not stall unrelated Notebook writes.
+      // Taxonomy mutations and Collections commands retain their ordering barriers.
+      const blocker = outboxBlocker(state);
+      if (blocker === 'missing-predecessor') {
+        const entry = item.entry;
+        conflict(state, entry, state.base[keyOf(entry.entity, entry.id)] || null, 'missing_predecessor');
+      }
+      if (blocker) {
+        const blocked = new Set();
+        item = null;
+        for (const next of ordered) {
+          const entry = next.entry;
+          if (next.type === 'command' || !['document', 'card'].includes(entry.entity)) break;
+          const key = keyOf(entry.entity, entry.id);
+          if (entry.paused || entry.conflictId || entry.after || entry.epoch !== state.epoch) {
+            blocked.add(key);
+            continue;
+          }
+          if (blocked.has(key)) continue;
+          item = next;
+          break;
+        }
+      }
+      if (!item || item.entry.epoch !== state.epoch || item.entry.paused) return null;
       const entry = item.entry;
       if (item.type === 'command') {
         if (typeof this._sendCommand !== 'function') return null;
@@ -1429,7 +1558,8 @@ export class NotebookSync {
     validateObject(response?.object);
     if (response.ok !== true || response.opId !== sent.op.opId || response.epoch !== sent.op.epoch ||
       response.object.entity !== sent.entity || response.object.id !== sent.id ||
-      !Number.isSafeInteger(response.head) || response.head < response.object.revision) throw new Error('无效的同步回执。');
+      !Number.isSafeInteger(response.head) || response.head < response.object.revision ||
+      response.object.revision <= sent.op.baseRevision || response.object.deleted !== (sent.kind === 'delete')) throw Object.assign(new Error('无效的同步回执。'), { status: 200, invalidAck: true });
     await this._transaction(state => {
       if (state.epoch !== sent.op.epoch) return;
       const entry = state.queue.find(item => !item.paused && item.token === sent.token && item.op?.opId === sent.op.opId);
@@ -1615,6 +1745,7 @@ export class NotebookSync {
         if (!next) break;
         const sent = next.entry;
         try {
+          await this._recordOutboxAttempt(sent, next.type);
           if (next.type === 'command') {
             const response = await this._sendCommand(freeze(copy(sent.op)));
             await this._ackCommand(sent, copy(response));
@@ -1624,6 +1755,7 @@ export class NotebookSync {
           }
           rejections = 0;
         } catch (error) {
+          await this._recordOutboxAttempt(sent, next.type, error);
           const retry = next.type === 'command'
             ? await this._rejectedCommand(sent, error)
             : await this._rejected(sent, error);
@@ -1632,6 +1764,10 @@ export class NotebookSync {
         }
       }
       if (rejections === 100) throw new Error('连续版本竞争过多，队列已保留，请稍后同步。');
+      await this._transaction(state => {
+        if (state.ready && !state.error && !state.epochChanged && !state.queue.length &&
+            !state.commands?.length && !Object.keys(state.conflicts).length) state.lastSuccessfulAt = Date.now();
+      });
     } catch (error) {
       await this._transaction(state => { state.error = String(error?.message || error); });
     }

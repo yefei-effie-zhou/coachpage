@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CoachOne · 工作板原型</title>
+  <title>Raven · Workboard prototype</title>
   <style>
     :root {
       --ink: #17231c;
@@ -1162,16 +1162,181 @@
       }
     }
   </style>
+
+  <style id="looseleaf-skin">
+    /* Looseleaf-inspired paper and pencil treatment; board colors stay original. */
+    :root {
+      --ll-paper: #faf7ef;
+      --ll-pencil: #393c36;
+      --ll-muted: #62665d;
+      --ll-marker: #d99168;
+      --ll-radius: 3px 7px 4px 5px / 6px 3px 7px 4px;
+      --ll-shadow: 1px 2px 2px #16231c20, 3px 6px 12px #16231c1c;
+      --ll-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.63' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='.13'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Cpath fill='%23928a76' filter='url(%23n)' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
+      --hand: "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", cursive;
+    }
+    .topbar {
+      width: calc(100% - 28px);
+      margin: 14px auto 0;
+      border: 1px solid #45483e99;
+      border-radius: var(--ll-radius);
+      background: var(--ll-grain), var(--ll-paper);
+      box-shadow: 1px 2px 0 #ffffff50, 0 3px 9px #17231c18;
+      color: var(--ll-pencil);
+      backdrop-filter: none;
+    }
+    .brand, .brand strong, .brand small, .day-stamp { color: var(--ll-pencil); }
+    .brand strong { font-family: var(--hand); font-size: 24px; letter-spacing: .025em; }
+    .brand small { color: var(--ll-muted); }
+    .brand-mark {
+      border: 1.5px solid var(--ll-pencil);
+      border-radius: 3px 5px 2px 3px;
+      background: repeating-linear-gradient(0deg, transparent 0 6px, #52635a38 6px 7px), #f7f2e5;
+      box-shadow: -3px 1px 0 #df9875;
+      transform: rotate(-5deg);
+    }
+    button, input:not([type="checkbox"]), select, textarea {
+      border-radius: var(--ll-radius);
+    }
+    button { transition: background 140ms ease, box-shadow 140ms ease, transform 140ms ease; }
+    button:focus-visible, input:focus-visible, select:focus-visible,
+    textarea:focus-visible, [contenteditable="true"]:focus-visible, a:focus-visible {
+      outline: 2px solid #c87543;
+      outline-offset: 4px;
+    }
+    .tool-button, .icon-button, .dock-button, .paper-link,
+    .new-text-button, .add-resource-button, .modal-button,
+    .editor-meta-button, .history-switches button, .history-selection button {
+      border: 1.2px solid #484b40b3;
+      background: var(--ll-grain), var(--ll-paper);
+      color: var(--ll-pencil);
+      box-shadow: 1px 2px 0 #393c3626;
+      font-size: 12px;
+    }
+    .tool-button:hover, .paper-link:hover, .new-text-button:hover,
+    .add-resource-button:hover, .editor-meta-button:hover, .modal-button:hover {
+      background-color: #f0e8d7;
+      box-shadow: 2px 3px 0 #393c3630;
+    }
+    .tool-button.primary, .modal-button.primary, .editor-meta-button.primary,
+    .new-text-button, .add-resource-button {
+      background: var(--ll-grain), var(--ll-marker);
+      border-color: #474537;
+      color: #292d27;
+    }
+    .tool-button.primary:hover, .new-text-button:hover, .add-resource-button:hover,
+    .editor-meta-button.primary:hover, .modal-button.primary:hover { background-color: #e2a37d; }
+    .global-search, .search input {
+      color: var(--ll-pencil);
+      border-color: #55584c88;
+      background: #fffdf660;
+    }
+    .search input:focus, .search input:not(:placeholder-shown) { background: #fffcf5; color: var(--ll-pencil); }
+    .global-search input { color: var(--ll-pencil); }
+    .global-search input::placeholder, .search input:focus::placeholder { color: var(--ll-muted); }
+    .saved-state { color: #4c5948; }
+    .saved-state::before { border-color: #53624c; background: #8ca97b; }
+    .tape, .paper-tape, .collections-module .collection-item::before {
+      background: repeating-linear-gradient(90deg, #fff7dc25 0 2px, #b9a77c08 2px 4px), #eee4c5b3;
+      box-shadow: 0 1px 2px #393c3614;
+      opacity: .85;
+    }
+    .paper-head h2, .rail-title-row h1, .collection-title-row h2,
+    .collection-item h3, .history-card h3 { font-family: var(--hand); font-weight: 600; }
+    .eyebrow, .module-kicker { letter-spacing: .06em; color: #62665d; }
+    .fold, .bookmark-ribbon { display: none; }
+    input[type="checkbox"] { accent-color: #bf7950; }
+    .progress-bar, .chart i { border-radius: 2px 4px 2px 3px; }
+    .progress-bar span { background: #b67552; }
+    .toast { border-radius: var(--ll-radius); box-shadow: var(--ll-shadow); }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    }
+
+    main { width: min(1450px, 100%); padding-top: 30px; }
+    .board-intro { margin-bottom: 30px; }
+    .board { gap: 32px; grid-template-rows: minmax(230px, auto) minmax(325px, auto); }
+    .paper, .notebook-card {
+      border: 1px solid #45483ec9;
+      border-radius: var(--ll-radius);
+      box-shadow: var(--ll-shadow);
+      transform: rotate(-.45deg);
+    }
+    .paper { overflow: visible; background: var(--ll-grain), var(--paper); }
+    .paper::before { display: none; }
+    .board-item[data-tone="yellow"] { --paper: #f4edc8; }
+    .board-item[data-tone="peach"] { --paper: #f4ddd0; }
+    .board-item[data-tone="lilac"] { --paper: #e7e0ef; }
+    .board-item[data-tone="white"] { --paper: var(--ll-paper); }
+    .board-item[data-tone="mint"] { --paper: #e1e9d9; }
+    .board-item:nth-child(2n) { transform: rotate(.6deg); }
+    .board-item:nth-child(3n) { transform: rotate(-.7deg); }
+    .board-item:hover { z-index: 5; }
+    .paper-head { margin-bottom: 18px; }
+    .paper-head h2 { font-size: 24px; }
+    .tape { top: -12px; left: 28%; width: 75px; height: 25px; transform: rotate(-4deg); }
+    .card-action, .drag-handle { color: #484d42; border-radius: 3px 5px 2px 4px; }
+    .document-meta { border-top-style: dashed; border-bottom-style: dashed; }
+    .task-list label { font-size: 14px; line-height: 1.7; }
+    .quote-note { font-size: 21px; background: transparent; border-left: 2px solid #b67552; }
+    .paper-link { min-height: 34px; font-size: 12px; }
+    .review-breakdown small, .phrase-level, .dock-button { font-size: 11px; }
+    .notebook-card { padding: 0; background: var(--ll-grain), var(--ll-paper); }
+    .notebook-cover { padding: 0 35px 0 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; transform: none; }
+    .notebook-cover::before, .notebook-cover::after, .notebook-page::before, .notebook-page::after { display: none; }
+    .notebook-page { min-height: 100%; padding: 28px 22px; border: 0; background: transparent; box-shadow: none; }
+    .notebook-list li { font-size: 13px; }
+    .book-tab { border-radius: 2px 6px 4px 2px; border-color: #484b4080; box-shadow: 1px 2px 0 #393c3618; }
+    .dock { border: 0; background: transparent; padding: 12px 0; backdrop-filter: none; }
+    .dock p { font-size: 11px; line-height: 1.7; }
+    @media (max-width: 1060px) and (min-width: 721px) {
+      .board { grid-template-rows: minmax(230px, auto) minmax(325px, auto) minmax(325px, auto); gap: 28px; }
+    }
+    @media (max-width: 720px) {
+      .topbar { width: calc(100% - 20px); margin-top: 10px; padding: 12px; gap: 8px; }
+      .brand strong { font-size: 20px; }
+      main { padding: 26px 20px; }
+      .board { gap: 30px; }
+      .board-status { font-size: 9px; }
+      .paper, .notebook-card { transform: none !important; }
+      .paper { padding: 26px 22px; }
+      .board-intro p { max-width: 225px; line-height: 1.7; }
+      .paper-head h2 { font-size: 23px; }
+      .board-item[data-slot="a"] { min-height: 500px; }
+      .tool-button { min-width: 34px; min-height: 34px; }
+    }
+
+    /* Fine pencil contours, without distorting text or hit targets. */
+    .paper, .notebook-card, .note-rail, .editor-sheet, .note-subview,
+    .collections-module .collection-item, .resource-modal {
+      border-image-source: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cpath d='M4 5 Q42 2 76 4 T136 4 Q138 35 136 70 T136 136 Q97 138 65 136 T4 136 Q2 97 4 62 T4 5Z' fill='none' stroke='%2355584b' stroke-opacity='.75' stroke-width='1.2'/%3E%3Cpath d='M5 6 Q55 4 100 5 L135 5 M135 135 Q80 137 6 135 M5 10 L5 130' fill='none' stroke='%2355584b' stroke-opacity='.18' stroke-width='.65'/%3E%3C/svg%3E");
+      border-image-slice: 7;
+      border-image-width: 7px;
+      border-image-outset: 2px;
+    }
+    .brand strong { font-family: "Bradley Hand", "Chalkboard SE", var(--hand); font-weight: 500; }
+    .document-meta { border-top: 1px dashed #666a5b70; border-bottom: 1px dashed #666a5b70; }
+    .editor-meta, .note-workspace-nav { border-bottom: 1px dashed #666a5b70; }
+    .editor-area { font-family: var(--sans); }
+    .note-list-item strong { font-family: var(--sans); }
+
+    .card-actions { opacity: 1; }
+    .card-action, .drag-handle {
+      color: #414b3a; border-color: #62695699; background: #fffcf580;
+    }
+    .eyebrow, .phrase-index, .task-list small, .document-meta,
+    .artifact-index, .collection-item-meta, .collection-detail { font-size: 11px; color: #59604f; }
+  </style>
 </head>
 <body data-theme="forest">
   <header class="topbar">
-    <a class="brand" href="#" aria-label="CoachOne 工作台">
+    <a class="brand" href="#" aria-label="Raven workboard">
       <span class="brand-mark" aria-hidden="true"></span>
-      <strong>CoachOne</strong>
-      <small>学习工作台</small>
+      <strong>Raven</strong>
+      <small>Study workspace</small>
     </a>
 
-    <div class="day-stamp" aria-label="当前日期">
+    <div class="day-stamp" aria-label="Current date">
       <span id="weekday">TUESDAY</span>
       <b id="currentDate">2026.11.24</b>
     </div>
@@ -1182,16 +1347,16 @@
           <circle cx="11" cy="11" r="6.5"></circle>
           <path d="m16 16 4 4"></path>
         </svg>
-        <input id="boardSearch" type="search" placeholder="搜索便签…" aria-label="搜索工作板">
+        <input id="boardSearch" type="search" placeholder="Search notes…" aria-label="Search workboard">
       </label>
-      <button class="tool-button" id="themeButton" type="button" title="切换工作板背景">
-        <span class="tool-icon" aria-hidden="true">◐</span><span>背景</span>
+      <button class="tool-button" id="themeButton" type="button" title="Change board theme">
+        <span class="tool-icon" aria-hidden="true">◐</span><span>Theme</span>
       </button>
-      <button class="tool-button" id="arrangeButton" type="button" aria-pressed="false" title="进入整理模式">
-        <span class="tool-icon" aria-hidden="true">⌘</span><span>整理</span>
+      <button class="tool-button" id="arrangeButton" type="button" aria-pressed="false" title="Enter arrange mode">
+        <span class="tool-icon" aria-hidden="true">⌘</span><span>Arrange</span>
       </button>
-      <button class="tool-button primary" id="addNoteButton" type="button">
-        <span class="tool-icon" aria-hidden="true">＋</span><span>新便签</span>
+      <button class="tool-button primary" id="addNoteButton" type="button" aria-label="New note">
+        <span class="tool-icon" aria-hidden="true">＋</span><span>New note</span>
       </button>
     </div>
   </header>
@@ -1199,24 +1364,24 @@
   <main>
     <div class="board-intro">
       <div>
-        <h1 data-editable="true" contenteditable="true" spellcheck="false">早上好，YEFEI</h1>
-        <p data-editable="true" contenteditable="true" spellcheck="false">把今天想完成的事情，放到看得见的地方。</p>
+        <h1 data-editable="true" contenteditable="true" spellcheck="false">Good morning, Yefei</h1>
+        <p data-editable="true" contenteditable="true" spellcheck="false">Keep today’s priorities in view.</p>
       </div>
-      <div class="board-status">已在本机保存</div>
+      <div class="board-status">Saved on this device</div>
     </div>
 
-    <section class="board" id="board" aria-label="可编辑学习工作板">
+    <section class="board" id="board" aria-label="Editable study workboard">
       <article class="board-item paper" data-id="current-note" data-slot="a" data-tone="yellow">
         <span class="tape" aria-hidden="true"></span>
         <header class="paper-head">
           <div>
             <span class="eyebrow">Current note · 01</span>
-            <h2 data-editable="true" contenteditable="true" spellcheck="false">荷兰语 · 今日练习</h2>
+            <h2 data-editable="true" contenteditable="true" spellcheck="false">Dutch · Today’s practice</h2>
           </div>
           <div class="card-actions">
-            <button class="drag-handle" type="button" aria-label="拖动便签">⠿</button>
-            <button class="card-action" type="button" data-action="color" aria-label="更换便签颜色" title="更换颜色">◒</button>
-            <button class="card-action" type="button" data-action="delete" aria-label="删除便签" title="删除">×</button>
+            <button class="drag-handle" type="button" aria-label="Drag note">⠿</button>
+            <button class="card-action" type="button" data-action="color" aria-label="Change note color" title="Change color">◒</button>
+            <button class="card-action" type="button" data-action="delete" aria-label="Delete note" title="Delete">×</button>
           </div>
         </header>
 
@@ -1256,10 +1421,10 @@
 
         <footer class="paper-foot">
           <div class="progress-label">
-            今日进度 · 64%
-            <div class="progress-bar" aria-label="今日进度 64%"><span></span></div>
+            Today’s progress · 64%
+            <div class="progress-bar" aria-label="Today’s progress 64%"><span></span></div>
           </div>
-          <button class="paper-link" type="button" data-toast="这是原型入口，之后可接回当前编辑器。">继续笔记 ↗</button>
+          <button class="paper-link" type="button" data-toast="The editor is available in the Notebook prototype.">Continue writing ↗</button>
         </footer>
         <span class="fold" aria-hidden="true"></span>
       </article>
@@ -1269,19 +1434,19 @@
         <header class="paper-head">
           <div>
             <span class="eyebrow">Due today · 02</span>
-            <h2 data-editable="true" contenteditable="true" spellcheck="false">今日复习</h2>
+            <h2 data-editable="true" contenteditable="true" spellcheck="false">Review today</h2>
           </div>
           <div class="card-actions">
-            <button class="drag-handle" type="button" aria-label="拖动便签">⠿</button>
-            <button class="card-action" type="button" data-action="color" aria-label="更换便签颜色">◒</button>
-            <button class="card-action" type="button" data-action="delete" aria-label="删除便签">×</button>
+            <button class="drag-handle" type="button" aria-label="Drag note">⠿</button>
+            <button class="card-action" type="button" data-action="color" aria-label="Change note color">◒</button>
+            <button class="card-action" type="button" data-action="delete" aria-label="Delete note">×</button>
           </div>
         </header>
-        <div class="review-count"><strong>12</strong><span>张词卡等你复习</span></div>
+        <div class="review-count"><strong>12</strong><span>cards to review</span></div>
         <div class="review-breakdown">
-          <div><b>5</b><small>新词</small></div>
-          <div><b>4</b><small>模糊</small></div>
-          <div><b>3</b><small>熟悉</small></div>
+          <div><b>5</b><small>New</small></div>
+          <div><b>4</b><small>Learning</small></div>
+          <div><b>3</b><small>Familiar</small></div>
         </div>
       </article>
 
@@ -1290,12 +1455,12 @@
         <header class="paper-head">
           <div>
             <span class="eyebrow">Phrase cards · 03</span>
-            <h2 data-editable="true" contenteditable="true" spellcheck="false">词卡便签</h2>
+            <h2 data-editable="true" contenteditable="true" spellcheck="false">Phrase cards</h2>
           </div>
           <div class="card-actions">
-            <button class="drag-handle" type="button" aria-label="拖动便签">⠿</button>
-            <button class="card-action" type="button" data-action="color" aria-label="更换便签颜色">◒</button>
-            <button class="card-action" type="button" data-action="delete" aria-label="删除便签">×</button>
+            <button class="drag-handle" type="button" aria-label="Drag note">⠿</button>
+            <button class="card-action" type="button" data-action="color" aria-label="Change note color">◒</button>
+            <button class="card-action" type="button" data-action="delete" aria-label="Delete note">×</button>
           </div>
         </header>
         <ol class="phrase-list">
@@ -1323,16 +1488,16 @@
         <header class="paper-head">
           <div>
             <span class="eyebrow">This week · 04</span>
-            <h2 data-editable="true" contenteditable="true" spellcheck="false">学习节奏</h2>
+            <h2 data-editable="true" contenteditable="true" spellcheck="false">Study rhythm</h2>
           </div>
           <div class="card-actions">
-            <button class="drag-handle" type="button" aria-label="拖动便签">⠿</button>
-            <button class="card-action" type="button" data-action="color" aria-label="更换便签颜色">◒</button>
-            <button class="card-action" type="button" data-action="delete" aria-label="删除便签">×</button>
+            <button class="drag-handle" type="button" aria-label="Drag note">⠿</button>
+            <button class="card-action" type="button" data-action="color" aria-label="Change note color">◒</button>
+            <button class="card-action" type="button" data-action="delete" aria-label="Delete note">×</button>
           </div>
         </header>
         <div class="rhythm">
-          <div class="chart" aria-label="最近七天学习时长">
+          <div class="chart" aria-label="Study time over the past seven days">
             <i style="--h:36%" data-day="M"></i>
             <i style="--h:62%" data-day="T"></i>
             <i style="--h:48%" data-day="W"></i>
@@ -1341,7 +1506,7 @@
             <i style="--h:86%" data-day="S"></i>
             <i style="--h:68%" data-day="S"></i>
           </div>
-          <div class="streak"><strong>7</strong><small>连续学习 / 天</small></div>
+          <div class="streak"><strong>7</strong><small>day streak</small></div>
         </div>
       </article>
 
@@ -1351,37 +1516,37 @@
             <header class="paper-head">
               <div>
                 <span class="eyebrow">Collections · 05</span>
-                <h2 data-editable="true" contenteditable="true" spellcheck="false">收藏夹</h2>
+                <h2 data-editable="true" contenteditable="true" spellcheck="false">Collections</h2>
               </div>
               <div class="card-actions">
-                <button class="drag-handle" type="button" aria-label="拖动笔记本">⠿</button>
-                <button class="card-action" type="button" data-action="delete" aria-label="删除笔记本">×</button>
+                <button class="drag-handle" type="button" aria-label="Drag notebook">⠿</button>
+                <button class="card-action" type="button" data-action="delete" aria-label="Delete notebook">×</button>
               </div>
             </header>
             <ul class="notebook-list" id="favoriteList">
-              <li data-kind="video"><span class="symbol">▶</span><span data-editable="true" contenteditable="true" spellcheck="false">荷兰语发音：R 与 G</span><small>视频</small></li>
-              <li data-kind="article"><span class="symbol">↗</span><span data-editable="true" contenteditable="true" spellcheck="false">常见可分动词整理</span><small>文章</small></li>
-              <li data-kind="video"><span class="symbol">▶</span><span data-editable="true" contenteditable="true" spellcheck="false">慢速新闻跟读清单</span><small>视频</small></li>
-              <li data-kind="article"><span class="symbol">↗</span><span data-editable="true" contenteditable="true" spellcheck="false">本周语法：语序</span><small>文章</small></li>
+              <li data-kind="video"><span class="symbol">▶</span><span data-editable="true" contenteditable="true" spellcheck="false">荷兰语发音：R 与 G</span><small>Video</small></li>
+              <li data-kind="article"><span class="symbol">↗</span><span data-editable="true" contenteditable="true" spellcheck="false">常见可分动词整理</span><small>Article</small></li>
+              <li data-kind="video"><span class="symbol">▶</span><span data-editable="true" contenteditable="true" spellcheck="false">慢速新闻跟读清单</span><small>Video</small></li>
+              <li data-kind="article"><span class="symbol">↗</span><span data-editable="true" contenteditable="true" spellcheck="false">本周语法：语序</span><small>Article</small></li>
             </ul>
           </div>
-          <nav class="book-tabs" aria-label="收藏夹分类">
-            <button class="book-tab" type="button" data-filter="all" aria-pressed="true">全部</button>
-            <button class="book-tab" type="button" data-filter="video" aria-pressed="false">视频</button>
-            <button class="book-tab" type="button" data-filter="article" aria-pressed="false">文章</button>
+          <nav class="book-tabs" aria-label="Collection categories">
+            <button class="book-tab" type="button" data-filter="all" aria-pressed="true">All</button>
+            <button class="book-tab" type="button" data-filter="video" aria-pressed="false">Video</button>
+            <button class="book-tab" type="button" data-filter="article" aria-pressed="false">Article</button>
           </nav>
           <span class="bookmark-ribbon" aria-hidden="true"></span>
         </div>
       </article>
 
-      <div class="empty-search" id="emptySearch">没有找到对应便签</div>
+      <div class="empty-search" id="emptySearch">No matching notes</div>
     </section>
 
     <footer class="dock">
-      <p><strong>原型操作：</strong>直接点击文字修改；“整理”模式可拖拽模块；颜色、勾选状态与新增便签会自动保存在浏览器。</p>
+      <p><strong>Workboard tips:</strong>Click text to edit it. Use Arrange to move cards. Changes are saved in this browser.</p>
       <div class="dock-actions">
-        <button class="dock-button" id="downloadButton" type="button">导出当前 HTML</button>
-        <button class="dock-button" id="resetButton" type="button">恢复样例</button>
+        <button class="dock-button" id="downloadButton" type="button">Export HTML</button>
+        <button class="dock-button" id="resetButton" type="button">Restore sample</button>
       </div>
     </footer>
   </main>
@@ -1428,7 +1593,7 @@
 
       function updateDate() {
         const now = new Date();
-        document.querySelector("#currentDate").textContent = new Intl.DateTimeFormat("zh-CN", {
+        document.querySelector("#currentDate").textContent = new Intl.DateTimeFormat("en-GB", {
           year: "numeric",
           month: "2-digit",
           day: "2-digit"
@@ -1482,6 +1647,54 @@
         });
       }
 
+      function localizeSavedBoard() {
+        const labels = new Map([
+          ["荷兰语 · 今日练习", "Dutch · Today’s practice"],
+          ["今日复习", "Review today"],
+          ["词卡便签", "Phrase cards"],
+          ["学习节奏", "Study rhythm"],
+          ["收藏夹", "Collections"],
+          ["新便签", "New note"],
+          ["拖动便签", "Drag note"],
+          ["拖动笔记本", "Drag notebook"],
+          ["删除便签", "Delete note"],
+          ["删除笔记本", "Delete notebook"],
+          ["更换便签颜色", "Change note color"],
+          ["更换颜色", "Change color"],
+          ["删除", "Delete"],
+          ["收藏夹分类", "Collection categories"],
+          ["全部", "All"],
+          ["视频", "Video"],
+          ["文章", "Article"],
+          ["继续笔记 ↗", "Continue writing ↗"],
+          ["这是原型入口，之后可接回当前编辑器。", "The editor is available in the Notebook prototype."],
+          ["今日进度 64%", "Today’s progress 64%"],
+          ["今日进度 · 64%", "Today’s progress · 64%"],
+          ["张词卡等你复习", "cards to review"],
+          ["新词", "New"],
+          ["模糊", "Learning"],
+          ["熟悉", "Familiar"],
+          ["最近七天学习时长", "Study time over the past seven days"],
+          ["连续学习 / 天", "day streak"],
+          ["点击这里，写下刚刚想到的内容……", "Click here to write a note…"],
+          ["早上好，YEFEI", "Good morning, Yefei"],
+          ["把今天想完成的事情，放到看得见的地方。", "Keep today’s priorities in view."]
+        ]);
+        for (const element of [introTitle, introCopy, ...board.querySelectorAll("*")]) {
+          for (const name of ["aria-label", "title", "data-toast"]) {
+            const translation = labels.get(element.getAttribute(name));
+            if (translation) element.setAttribute(name, translation);
+          }
+          if (element.closest(".task-list, .phrase-list, .quote-note, .notebook-list [data-editable]")) continue;
+          for (const child of element.childNodes) {
+            if (child.nodeType !== Node.TEXT_NODE) continue;
+            const label = child.textContent.trim();
+            const translation = labels.get(label);
+            if (translation) child.textContent = child.textContent.replace(label, translation);
+          }
+        }
+      }
+
       function restore() {
         try {
           const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
@@ -1492,6 +1705,7 @@
         } catch (error) {
           console.warn("Prototype state could not be restored.", error);
         }
+        localizeSavedBoard();
         normalizeBoard();
       }
 
@@ -1499,10 +1713,10 @@
         arrangeMode = nextValue;
         document.body.classList.toggle("arrange-mode", arrangeMode);
         arrangeButton.setAttribute("aria-pressed", String(arrangeMode));
-        arrangeButton.title = arrangeMode ? "退出整理模式" : "进入整理模式";
-        arrangeButton.querySelector("span:last-child").textContent = arrangeMode ? "完成" : "整理";
+        arrangeButton.title = arrangeMode ? "Exit arrange mode" : "Enter arrange mode";
+        arrangeButton.querySelector("span:last-child").textContent = arrangeMode ? "Done" : "Arrange";
         normalizeBoard();
-        announce(arrangeMode ? "整理模式：拖动便签交换位置" : "已回到文字编辑模式");
+        announce(arrangeMode ? "Drag notes to swap positions." : "Editing mode restored.");
       }
 
       function applyFavoriteFilter(filter, sourceButton) {
@@ -1525,15 +1739,15 @@
             <header class="paper-head">
               <div>
                 <span class="eyebrow">Quick note · NEW</span>
-                <h2 data-editable="true" contenteditable="true" spellcheck="false">新便签</h2>
+                <h2 data-editable="true" contenteditable="true" spellcheck="false">New note</h2>
               </div>
               <div class="card-actions">
-                <button class="drag-handle" type="button" aria-label="拖动便签">⠿</button>
-                <button class="card-action" type="button" data-action="color" aria-label="更换便签颜色">◒</button>
-                <button class="card-action" type="button" data-action="delete" aria-label="删除便签">×</button>
+                <button class="drag-handle" type="button" aria-label="Drag note">⠿</button>
+                <button class="card-action" type="button" data-action="color" aria-label="Change note color">◒</button>
+                <button class="card-action" type="button" data-action="delete" aria-label="Delete note">×</button>
               </div>
             </header>
-            <div class="note-copy" data-editable="true" contenteditable="true" spellcheck="false">点击这里，写下刚刚想到的内容……</div>
+            <div class="note-copy" data-editable="true" contenteditable="true" spellcheck="false">Click here to write a note…</div>
             <span class="fold" aria-hidden="true"></span>
           </article>`;
         emptySearch.insertAdjacentHTML("beforebegin", markup);
@@ -1548,15 +1762,15 @@
         selection.removeAllRanges();
         selection.addRange(range);
         save();
-        announce("已添加一张新便签");
+        announce("Note added.");
       }
 
       function removeCard(card) {
-        const label = card.querySelector("h2")?.textContent?.trim() || "这个模块";
-        if (!window.confirm(`确定删除“${label}”吗？可用“恢复样例”找回默认模块。`)) return;
+        const label = card.querySelector("h2")?.textContent?.trim() || "this card";
+        if (!window.confirm(`Delete “${label}”? Restore sample brings back the default cards.`)) return;
         card.remove();
         save();
-        announce("便签已移除");
+        announce("Note removed.");
       }
 
       function cycleTone(card) {
@@ -1564,7 +1778,7 @@
         const index = tones.indexOf(card.dataset.tone);
         card.dataset.tone = tones[(index + 1 + tones.length) % tones.length];
         save();
-        announce("已更换便签纸颜色");
+        announce("Note color changed.");
       }
 
       function filterBoard(query) {
@@ -1595,7 +1809,7 @@
         anchor.download = "coachone-workboard-prototype.html";
         anchor.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        announce("已导出当前 HTML");
+        announce("HTML exported.");
       }
 
       restore();
@@ -1609,7 +1823,7 @@
         const nextTheme = themes[(currentIndex + 1 + themes.length) % themes.length];
         document.body.dataset.theme = nextTheme;
         save();
-        announce(`已切换为${nextTheme === "forest" ? "森林绿" : nextTheme === "ink" ? "墨蓝" : "软木棕"}工作板`);
+        announce(`Board theme: ${nextTheme === "forest" ? "Forest green" : nextTheme === "ink" ? "Ink blue" : "Cork brown"}`);
       });
 
       searchInput.addEventListener("input", () => filterBoard(searchInput.value));
@@ -1672,7 +1886,7 @@
               : "medium";
           if (slotGroup(sourceSlot) !== slotGroup(targetSlot)) {
             target.classList.remove("is-drop-target");
-            announce("不同尺寸的模块暂不交换，避免内容被压缩");
+            announce("Only cards of the same size can swap places.");
             return;
           }
           draggedCard.dataset.slot = targetSlot;
@@ -1682,7 +1896,7 @@
         }
         target.classList.remove("is-drop-target");
         save();
-        announce("模块位置已调整");
+        announce("Cards reordered.");
       });
 
       board.addEventListener("dragend", () => {
@@ -1695,7 +1909,7 @@
       document.querySelector(".board-intro").addEventListener("input", save);
       document.querySelector("#downloadButton").addEventListener("click", downloadSnapshot);
       document.querySelector("#resetButton").addEventListener("click", () => {
-        if (!window.confirm("恢复最初的原型内容？你在这个页面里的修改会被清除。")) return;
+        if (!window.confirm("Restore the sample? Your changes to this workboard will be removed.")) return;
         window.clearTimeout(saveTimer);
         localStorage.removeItem(STORAGE_KEY);
         board.innerHTML = initialBoard;
@@ -1705,7 +1919,7 @@
         searchInput.value = "";
         setArrangeMode(false);
         normalizeBoard();
-        announce("已恢复原型样例");
+        announce("Sample restored.");
       });
 
       document.addEventListener("keydown", (event) => {

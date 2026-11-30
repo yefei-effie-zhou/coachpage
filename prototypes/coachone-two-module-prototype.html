@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CoachOne · Notebook & Collections</title>
+  <title>Raven · Notebook & Collections</title>
   <style>
     :root {
       --board: #315b6d;
@@ -625,7 +625,7 @@
 
     .editor-area:empty::before {
       color: rgba(24,37,29,.34);
-      content: "开始写下今天的学习文本…";
+      content: "Start writing…";
       pointer-events: none;
     }
 
@@ -3293,17 +3293,560 @@
       }
     }
   </style>
+
+  <style id="looseleaf-skin">
+    /* Looseleaf-inspired paper and pencil treatment; board colors stay original. */
+    :root {
+      --ll-paper: #faf7ef;
+      --ll-pencil: #393c36;
+      --ll-muted: #62665d;
+      --ll-marker: #d99168;
+      --ll-radius: 3px 7px 4px 5px / 6px 3px 7px 4px;
+      --ll-shadow: 1px 2px 2px #16231c20, 3px 6px 12px #16231c1c;
+      --ll-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.63' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='.13'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Cpath fill='%23928a76' filter='url(%23n)' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
+      --hand: "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", cursive;
+    }
+    .topbar {
+      width: calc(100% - 28px);
+      margin: 14px auto 0;
+      border: 1px solid #45483e99;
+      border-radius: var(--ll-radius);
+      background: var(--ll-grain), var(--ll-paper);
+      box-shadow: 1px 2px 0 #ffffff50, 0 3px 9px #17231c18;
+      color: var(--ll-pencil);
+      backdrop-filter: none;
+    }
+    .brand, .brand strong, .brand small, .day-stamp { color: var(--ll-pencil); }
+    .brand strong { font-family: var(--hand); font-size: 24px; letter-spacing: .025em; }
+    .brand small { color: var(--ll-muted); }
+    .brand-mark {
+      border: 1.5px solid var(--ll-pencil);
+      border-radius: 3px 5px 2px 3px;
+      background: repeating-linear-gradient(0deg, transparent 0 6px, #52635a38 6px 7px), #f7f2e5;
+      box-shadow: -3px 1px 0 #df9875;
+      transform: rotate(-5deg);
+    }
+    button, input:not([type="checkbox"]), select, textarea {
+      border-radius: var(--ll-radius);
+    }
+    button { transition: background 140ms ease, box-shadow 140ms ease, transform 140ms ease; }
+    button:focus-visible, input:focus-visible, select:focus-visible,
+    textarea:focus-visible, [contenteditable="true"]:focus-visible, a:focus-visible {
+      outline: 2px solid #c87543;
+      outline-offset: 4px;
+    }
+    .tool-button, .icon-button, .dock-button, .paper-link,
+    .new-text-button, .add-resource-button, .modal-button,
+    .editor-meta-button, .history-switches button, .history-selection button {
+      border: 1.2px solid #484b40b3;
+      background: var(--ll-grain), var(--ll-paper);
+      color: var(--ll-pencil);
+      box-shadow: 1px 2px 0 #393c3626;
+      font-size: 12px;
+    }
+    .tool-button:hover, .paper-link:hover, .new-text-button:hover,
+    .add-resource-button:hover, .editor-meta-button:hover, .modal-button:hover {
+      background-color: #f0e8d7;
+      box-shadow: 2px 3px 0 #393c3630;
+    }
+    .tool-button.primary, .modal-button.primary, .editor-meta-button.primary,
+    .new-text-button, .add-resource-button {
+      background: var(--ll-grain), var(--ll-marker);
+      border-color: #474537;
+      color: #292d27;
+    }
+    .tool-button.primary:hover, .new-text-button:hover, .add-resource-button:hover,
+    .editor-meta-button.primary:hover, .modal-button.primary:hover { background-color: #e2a37d; }
+    .global-search, .search input {
+      color: var(--ll-pencil);
+      border-color: #55584c88;
+      background: #fffdf660;
+    }
+    .search input:focus, .search input:not(:placeholder-shown) { background: #fffcf5; color: var(--ll-pencil); }
+    .global-search input { color: var(--ll-pencil); }
+    .global-search input::placeholder, .search input:focus::placeholder { color: var(--ll-muted); }
+    .saved-state { color: #4c5948; }
+    .saved-state::before { border-color: #53624c; background: #8ca97b; }
+    .tape, .paper-tape, .collections-module .collection-item::before {
+      background: repeating-linear-gradient(90deg, #fff7dc25 0 2px, #b9a77c08 2px 4px), #eee4c5b3;
+      box-shadow: 0 1px 2px #393c3614;
+      opacity: .85;
+    }
+    .paper-head h2, .rail-title-row h1, .collection-title-row h2,
+    .collection-item h3, .history-card h3 { font-family: var(--hand); font-weight: 600; }
+    .eyebrow, .module-kicker { letter-spacing: .06em; color: #62665d; }
+    .fold, .bookmark-ribbon { display: none; }
+    input[type="checkbox"] { accent-color: #bf7950; }
+    .progress-bar, .chart i { border-radius: 2px 4px 2px 3px; }
+    .progress-bar span { background: #b67552; }
+    .toast { border-radius: var(--ll-radius); box-shadow: var(--ll-shadow); }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    }
+
+    .primary-tabs { border: 0; background: transparent; gap: 10px; }
+    .primary-tabs::before { display: none; }
+    .primary-tab { color: #62665d; border: 1px solid transparent; border-radius: var(--ll-radius); }
+    .primary-tab[aria-selected="true"] { color: #292d27; background: #eeddb8; border-color: #77735b99; box-shadow: 1px 2px 0 #393c3620; }
+    .primary-tab small { color: inherit; }
+    .workspace { padding-top: 30px; }
+    .study-module {
+      overflow: visible;
+      gap: 28px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      grid-template-columns: 250px minmax(0, 1fr);
+    }
+    .study-module::before, .study-module > .paper-tape { display: none; }
+    .note-rail, .editor-sheet, .note-subview {
+      position: relative;
+      border: 1px solid #45483eb3;
+      border-radius: var(--ll-radius);
+      background: var(--ll-grain), var(--ll-paper);
+      box-shadow: var(--ll-shadow);
+    }
+    .note-rail { padding: 27px 20px; background: var(--ll-grain), #f3eccd; transform: rotate(-.35deg); }
+    .note-rail::before {
+      content: ""; position: absolute; top: -10px; left: 22%; width: 75px; height: 24px;
+      background: #eee4c5b3; transform: rotate(-5deg); pointer-events: none;
+    }
+    .note-workspace-nav { border-bottom-style: dashed; }
+    .note-workspace-nav button { font-size: 13px; }
+    .note-workspace-nav button[aria-pressed="true"] { background: #e7d5a4; color: #30372c; }
+    .note-list { gap: 12px; padding: 4px 3px 10px; }
+    .note-list li { border: 1px solid #77735b70; border-radius: var(--ll-radius); background: var(--ll-grain), #fcf9ee; box-shadow: 1px 2px 0 #393c3615; }
+    .note-list-item { padding: 14px 12px; border-radius: inherit; }
+    .note-list-item.is-active, .note-list-item[aria-current="page"] { background: #ede4c6; box-shadow: inset 3px 0 #bb7952; }
+    .editor-sheet, .note-subview { padding: 30px 38px; }
+    .title-input { font-family: var(--hand); font-weight: 600; }
+    .editor-meta { gap: 10px; border-bottom-style: dashed; }
+    .editor-meta select, .editor-meta input { background: #fffdf675; border-color: #666a5b70; }
+    .editor-toolbar { gap: 5px; border: 0; border-bottom: 1px dashed #666a5b66; background: transparent; }
+    .format-button { background: transparent; border: 1px solid transparent; color: #444c3f; }
+    .format-button:hover { border-color: #666a5b66; background: #eee6d5; }
+    .editor-area { font-size: 17px; line-height: 2; background-image: repeating-linear-gradient(transparent 0 33px, #647f961b 33px 34px); background-attachment: local; }
+    .editor-area p { line-height: 2; }
+    .collection-parallax-near::before, .collection-parallax-near::after { display: none; }
+    .collections-module .collection-list { gap: 26px; padding-top: 15px; }
+    .collections-module .collection-item {
+      --artifact-bg: #faf7ef;
+      --artifact-ink: #30382e;
+      border: 1px solid #45483eb3;
+      border-radius: var(--ll-radius);
+      background: var(--ll-grain), var(--artifact-bg);
+      box-shadow: var(--ll-shadow);
+      padding: 30px 25px 26px;
+    }
+    .collections-module .collection-item[data-kind="article"] { --artifact-bg: #f4edc8; }
+    .collections-module .collection-item[data-kind="video"] { --artifact-bg: #e7e0ef; }
+    .collections-module .collection-item[data-kind="tool"] { --artifact-bg: #f4ddd0; }
+    .collections-module .collection-item[data-kind]::before {
+      display: block; top: -10px; left: 30%; width: 73px; height: 23px;
+      border: 0; border-radius: 0; background: #eee4c5b3; transform: rotate(-4deg); box-shadow: 0 1px 2px #393c3614;
+    }
+    .collections-module .collection-item::after { display: none; }
+    .collection-item h3 { font-size: 26px; }
+    .resource-modal, .history-reader, .history-results[data-layout="grid"] .history-card {
+      border: 1px solid #45483e99; border-radius: var(--ll-radius); background: var(--ll-grain), var(--ll-paper); box-shadow: var(--ll-shadow);
+    }
+    .resource-modal input, .resource-modal textarea { background: #fffcf480; border-color: #55584c88; }
+    @media (max-width: 920px) {
+      .study-module { grid-template-columns: 215px minmax(0, 1fr); gap: 20px; }
+      .editor-sheet, .note-subview { padding: 25px; }
+    }
+    @media (max-width: 650px) {
+      .topbar { width: calc(100% - 20px); margin-top: 10px; padding: 12px; }
+      .workspace { padding: 26px 16px; }
+      .study-module { grid-template-columns: minmax(0, 1fr); gap: 24px; max-height: none; }
+      .note-rail { transform: none; padding: 23px 18px 16px; }
+      .study-module > .editor-sheet, .study-module > .note-subview { grid-column: 1; grid-row: 2; padding: 23px 20px; }
+      .note-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; overflow: visible; }
+      .note-list-item { padding: 10px; }
+      .note-list li { min-width: 0; border-bottom: 1px solid #77735b70; }
+      .note-rail .rail-footer { margin-top: 14px; }
+      .editor-meta { flex-wrap: wrap; }
+      input:not([type="checkbox"]), select, textarea { font-size: 16px; }
+      .collections-module .collection-list { gap: 28px; }
+      .primary-tabs { gap: 6px; }
+    }
+
+    /* Fine pencil contours, without distorting text or hit targets. */
+    .paper, .notebook-card, .note-rail, .editor-sheet, .note-subview,
+    .collections-module .collection-item, .resource-modal {
+      border-image-source: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cpath d='M4 5 Q42 2 76 4 T136 4 Q138 35 136 70 T136 136 Q97 138 65 136 T4 136 Q2 97 4 62 T4 5Z' fill='none' stroke='%2355584b' stroke-opacity='.75' stroke-width='1.2'/%3E%3Cpath d='M5 6 Q55 4 100 5 L135 5 M135 135 Q80 137 6 135 M5 10 L5 130' fill='none' stroke='%2355584b' stroke-opacity='.18' stroke-width='.65'/%3E%3C/svg%3E");
+      border-image-slice: 7;
+      border-image-width: 7px;
+      border-image-outset: 2px;
+    }
+    .brand strong { font-family: "Bradley Hand", "Chalkboard SE", var(--hand); font-weight: 500; }
+    .document-meta { border-top: 1px dashed #666a5b70; border-bottom: 1px dashed #666a5b70; }
+    .editor-meta, .note-workspace-nav { border-bottom: 1px dashed #666a5b70; }
+    .editor-area { font-family: var(--sans); }
+    .note-list-item strong { font-family: var(--sans); }
+
+    .collections-module .add-resource-button {
+      display: inline-flex; width: auto; min-width: 108px; height: 36px; min-height: 36px;
+      margin: 0; padding: 0 12px; gap: 6px; border-radius: var(--ll-radius);
+      white-space: nowrap; overflow: visible; flex-shrink: 0;
+    }
+    @media (max-width: 650px) {
+      .collection-head-actions { flex-wrap: wrap; gap: 12px; }
+      .collections-module .add-resource-button { min-width: 100px; }
+    }
+
+    .card-actions { opacity: 1; }
+    .card-action, .drag-handle {
+      color: #414b3a; border-color: #62695699; background: #fffcf580;
+    }
+    .eyebrow, .phrase-index, .task-list small, .document-meta,
+    .artifact-index, .collection-item-meta, .collection-detail { font-size: 11px; color: #59604f; }
+    /* Looseleaf Index Card, Label Tag, Collapsible, and Native Select patterns. */
+    .collection-desk-head { margin-bottom: 20px; }
+    .collection-group-control {
+      display: inline-flex; align-items: center; gap: 10px; margin-bottom: 20px;
+      color: #fff9eb; font-size: 13px; font-weight: 600;
+    }
+    .collection-group-control select, .resource-form select, .edit-resource {
+      min-height: 34px; padding: 5px 10px; font: inherit;
+      border: 1px solid #5d6255; border-radius: var(--ll-radius);
+      background: var(--ll-grain), var(--ll-paper); color: var(--ll-pencil);
+    }
+    .collection-card-footer, .collection-badges {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
+    }
+    .collection-card-footer { justify-content: space-between; margin-top: 16px; }
+    .collection-badges span {
+      padding: 3px 7px; border: 1px solid #776b50;
+      border-radius: var(--ll-radius); background: #f9f4e7; font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    .collection-badges .collection-tag { background: #eedca9; }
+    .edit-resource { cursor: pointer; font-size: 12px; }
+    .edit-resource:hover { background-color: #eedca9; }
+    .collections-module .collection-list[data-grouped="true"] {
+      grid-auto-flow: row; grid-auto-rows: auto; align-items: start;
+    }
+    .collection-stack { list-style: none; min-width: 0; }
+    .collection-stack:has(details[open]) { grid-column: 1 / -1; }
+    .collection-stack summary {
+      display: flex; align-items: baseline; gap: 12px; min-height: 60px; padding: 16px 20px;
+      border: 1px solid #665b46; border-radius: var(--ll-radius);
+      background: var(--ll-grain), #f6edce; color: var(--ll-pencil);
+      box-shadow: 3px 4px 0 #e3d7b8, 6px 8px 0 #c8ba9b, 8px 10px 9px #18251d50;
+      cursor: pointer; list-style: none;
+    }
+    .collection-stack summary::-webkit-details-marker { display: none; }
+    .collection-stack summary strong { flex: 1; font-size: 17px; overflow-wrap: anywhere; }
+    .collection-stack summary span { font-size: 12px; white-space: nowrap; }
+    .collection-stack summary::after { content: "⌄"; }
+    .collection-stack details[open] summary::after { transform: rotate(180deg); }
+    .collection-stack summary:hover, .collection-stack details[open] summary { background-color: #eedca9; }
+    .collection-stack summary:focus-visible { outline: 2px solid #e9a87f; outline-offset: 4px; }
+    .collection-stack-items {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+      gap: 25px; padding: 28px 0 0; margin: 0; list-style: none;
+    }
+    .collection-stack-items .collection-parallax-item { grid-row-end: auto; }
+    .modal-dialog { max-height: calc(100dvh - 28px); overflow-y: auto; }
+  </style>
+  <style id="notebook-desk">
+    @font-face {
+      font-family: "Kevin Sans";
+      src: url("./fonts/KevinSans-Regular.woff2") format("woff2");
+      font-weight: 400;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Kevin Sans";
+      src: url("./fonts/KevinSans-Bold.woff2") format("woff2");
+      font-weight: 700;
+      font-display: swap;
+    }
+    :root {
+      --desk-type: "Kevin Sans", "Chalkboard SE", "PingFang SC", "Hiragino Sans", sans-serif;
+      --desk-paper: #fcf8ef;
+      --desk-ink: #332e28;
+      --desk-link: #2b518b;
+      --desk-marker: #f7e38a;
+    }
+    html:has(body[data-workspace="notes"]) { background: #b7d2c6; }
+    body[data-workspace="notes"] {
+      --board: #b7d2c6;
+      --grid-fine: #fafffa38;
+      --grid-major: #fafffa48;
+      background-image: var(--ll-grain),
+        repeating-linear-gradient(0deg, #fcfff52b 0 1px, transparent 1px 4px),
+        repeating-linear-gradient(90deg, #48665416 0 1px, transparent 1px 4px);
+      background-size: 180px 180px, auto, auto;
+    }
+    .topbar {
+      grid-template-columns: auto auto minmax(0, 1fr);
+      gap: clamp(14px, 2vw, 32px);
+      padding: 8px clamp(14px, 2vw, 28px);
+      background: var(--ll-grain), var(--desk-paper);
+      font-family: var(--desk-type);
+    }
+    .topbar .brand strong { font: 700 clamp(23px, 2.1vw, 31px)/1 var(--desk-type); }
+    .topbar .brand-mark { flex: none; width: 20px; height: 26px; }
+    .topbar .primary-tabs {
+      display: flex; justify-self: start; gap: 4px; min-width: 0; width: auto;
+      padding: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none;
+    }
+    .topbar .primary-tabs::after { display: none; }
+    .topbar .primary-tab {
+      min-width: 0; min-height: 40px; padding: 0 14px;
+      border: 0; color: var(--desk-ink); font: 400 16px var(--desk-type);
+      white-space: nowrap;
+    }
+    .topbar .primary-tab:hover { background: #eee5cf; }
+    .topbar .primary-tab[aria-selected="true"] {
+      background: var(--ll-grain), var(--desk-marker);
+      border-radius: 5px 8px 4px 7px; box-shadow: none; color: var(--desk-ink);
+    }
+    .topbar .header-actions { justify-self: end; min-width: 0; }
+    .topbar .global-search {
+      display: flex; width: auto; border: 1px solid #5b564d; border-radius: var(--ll-radius);
+      background: #fffcf5; box-shadow: 1px 2px 0 #3a342a24;
+    }
+    .topbar .global-search svg { color: #5b564d; }
+    .topbar .global-search input {
+      display: block; width: clamp(108px, 22vw, 300px); border-radius: inherit;
+      font: 400 16px var(--desk-type);
+    }
+    body[data-workspace="notes"] .workspace { padding: 26px clamp(14px, 2vw, 40px) 42px; }
+    #notebookModule {
+      width: min(1650px, 100%);
+      grid-template-columns: minmax(178px, 1fr) minmax(0, 3.4fr) minmax(148px, .88fr);
+      gap: clamp(20px, 2.65vw, 46px);
+      align-items: start;
+      max-height: none;
+      font-family: var(--desk-type);
+      color: var(--desk-ink);
+    }
+    #notebookModule:not([hidden]) { display: grid; }
+    #notebookModule > .editor-sheet, #notebookModule > .note-subview {
+      min-height: max(635px, calc(100dvh - 132px));
+      min-width: 0;
+      padding: clamp(21px, 2.8vw, 53px);
+      overflow: visible;
+      background: var(--ll-grain), var(--desk-paper);
+    }
+    #notebookModule > .editor-sheet::before, .note-outline::before {
+      content: ""; position: absolute; top: -10px; left: 46%;
+      width: 68px; height: 20px; pointer-events: none;
+      background: #e5d8b9c9; transform: rotate(-4deg);
+    }
+    #notebookModule .note-rail {
+      padding: 24px 15px 18px;
+      background: var(--ll-grain), #f5edda;
+      transform: none;
+    }
+    #notebookModule .note-rail::before { left: 42%; width: 48px; }
+    #notebookModule .module-kicker { font: 400 12px var(--desk-type); }
+    #notebookModule .rail-title-row h1,
+    #notebookModule .note-list-main strong,
+    #notebookModule .history-head h2,
+    #notebookModule .settings-sheet > h2 { font-family: var(--desk-type); }
+    #notebookModule .rail-title-row { gap: 5px; }
+    #notebookModule .rail-title-row h1 { font-size: clamp(19px, 2vw, 27px); }
+    #notebookModule .rail-title-row .note-count { flex: none; }
+    #notebookModule .note-list-main strong {
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+      white-space: normal; overflow-wrap: anywhere;
+    }
+    #notebookModule :is(button, select, input, textarea) { font-family: var(--desk-type); }
+    #notebookModule .note-workspace-nav { gap: 0; }
+    #notebookModule .note-workspace-nav button {
+      padding-inline: 8px;
+      border-bottom: 1px solid #7692b44d; font: 400 15px var(--desk-type);
+    }
+    #notebookModule .note-workspace-nav button[aria-pressed="true"] { background: #f4e1a2; }
+    #notebookModule .note-list { display: grid; max-height: 55vh; overflow: auto; }
+    #notebookModule .note-list li {
+      min-width: 0; border: 0; border-bottom: 1px solid #7692b46a;
+      border-radius: 0; background: transparent; box-shadow: none;
+    }
+    #notebookModule .note-list-item { padding: 9px 6px; min-height: 54px; }
+    #notebookModule .note-list-item[aria-current="page"] { background: #f7e9ae; }
+    #notebookModule .title-input {
+      min-width: 0;
+      font: 700 clamp(28px, 3.8vw, 53px)/1.2 var(--desk-type);
+      border-bottom: 0; border-radius: 0;
+      background: linear-gradient(transparent 65%, #f8e69a 65% 89%, transparent 89%) left / min(75%, 390px) 100% no-repeat;
+    }
+    #notebookModule .editor-meta { flex-wrap: wrap; }
+    #notebookModule .editor-area {
+      font-family: var(--desk-type);
+      font-size: 19px; line-height: 1.85; overflow-wrap: anywhere;
+      background-image: repeating-linear-gradient(transparent 0 34px, #6e8bab26 34px 35px);
+      overflow: auto;
+    }
+    #notebookModule .editor-area p { line-height: inherit; }
+    #notebookModule .editor-area:focus-visible { outline: 1px solid #597498; }
+    .note-outline {
+      grid-column: 3; grid-row: 1; position: sticky; top: 100px; margin-top: 15px;
+      min-width: 0; padding: 21px 16px 15px;
+      background: var(--ll-grain), var(--desk-paper);
+      border: 1px solid #746e5f69; border-radius: var(--ll-radius);
+      box-shadow: var(--ll-shadow); transform: rotate(.5deg);
+    }
+    .note-outline::before { left: 7%; }
+    .note-outline h2 { margin: 0 0 10px; color: #5c5347; font-size: 14px; font-weight: 400; }
+    .note-outline ul { list-style: none; padding: 0; margin: 0; max-height: 60vh; overflow: auto; }
+    .note-outline button {
+      display: block; width: 100%; min-height: 35px; padding: 6px 5px;
+      border: 0; background: none; color: var(--desk-link);
+      font: 400 16px var(--desk-type); text-align: left; overflow-wrap: anywhere; cursor: pointer;
+    }
+    .note-outline button:hover { background: #f9ebad; }
+    .outline-heading { margin-left: 10px; border-left: 1px solid #647f9a5c; }
+    .study-module [tabindex="-1"], .editor-area :is(h1, h2, h3, h4, h5, h6),
+    #editorArea, #historySearch, #japaneseAnalyzer { scroll-margin-block-start: 100px; }
+    @media (max-width: 960px) {
+      #notebookModule { grid-template-columns: minmax(160px, 1fr) minmax(0, 3fr); }
+      .note-outline { position: relative; top: auto; grid-column: 1 / -1; grid-row: 2; margin: 0; transform: none; }
+      .note-outline ul { display: flex; gap: 5px; flex-wrap: wrap; }
+    }
+    @media (max-width: 650px) {
+      .topbar { min-height: 0; grid-template-columns: 1fr auto; grid-template-rows: auto auto; gap: 8px; }
+      .topbar .primary-tabs { grid-row: 2; grid-column: 1 / -1; }
+      .topbar .header-actions { grid-row: 1; grid-column: 2; display: flex; }
+      .topbar .global-search input { width: min(32vw, 145px); }
+      #notebookModule { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+      #notebookModule .note-rail { grid-row: 1; }
+      #notebookModule #noteDate { font-family: var(--sans); font-size: 16px; }
+      #notebookModule > .editor-sheet, #notebookModule > .note-subview { grid-column: 1; grid-row: 2; min-height: 560px; padding: 21px 17px; }
+      .note-outline { grid-row: 3; }
+    }
+  </style>
+  <style id="compact-workspace">
+    #notebookModule { --note-text-font: var(--desk-type); }
+    #notebookModule[data-text-font="sans"] { --note-text-font: var(--sans); }
+    #notebookModule[data-text-font="serif"] { --note-text-font: Georgia, "Songti SC", "Hiragino Mincho ProN", serif; }
+    #notebookModule[data-text-font="mono"] { --note-text-font: var(--mono), "PingFang SC", "Hiragino Sans", monospace; }
+    #notebookModule :is(#noteTitle, #editorArea, #historyReaderTitle, #historyReaderBody, .note-font-preview) {
+      font-family: var(--note-text-font);
+    }
+    #settingsDisplay .note-font-preview {
+      grid-column: 1 / -1;
+      margin: 0;
+      padding: 10px 12px;
+      border: 1px dashed #7692b46a;
+      font-size: 16px;
+      overflow-wrap: anywhere;
+    }
+    html:has(body[data-workspace="collections"]) { background: #b7d2c6; }
+    body[data-workspace="collections"] {
+      --board: #b7d2c6;
+      background-image: var(--ll-grain),
+        repeating-linear-gradient(0deg, #fcfff52b 0 1px, transparent 1px 4px),
+        repeating-linear-gradient(90deg, #48665416 0 1px, transparent 1px 4px);
+      background-size: 180px 180px, auto, auto;
+    }
+    .topbar { min-height: 54px; }
+    .topbar .brand strong { font-size: clamp(19px, 1.8vw, 24px); }
+    .topbar .primary-tab { min-height: 34px; font-size: 14px; }
+    .topbar .global-search input { height: 32px; font-size: 14px; }
+    #notebookModule .title-input { font-size: clamp(23px, 2.5vw, 36px); }
+    #notebookModule .editor-area {
+      font-size: 16px; line-height: 1.8;
+      background-image: repeating-linear-gradient(transparent 0 28px, #6e8bab26 28px 28.8px);
+    }
+    #notebookModule .rail-title-row h1 { font-size: clamp(17px, 1.7vw, 22px); }
+    #notebookModule .note-list-main strong { font-size: 13px; }
+    #notebookModule .note-workspace-nav button, .note-outline button { font-size: 13px; }
+    .note-outline h2 { font-size: 12px; }
+    .note-outline button { min-height: 30px; }
+    body[data-workspace="collections"] .workspace { padding: 26px clamp(14px, 2vw, 40px) 42px; }
+    #collectionsModule { width: min(1650px, 100%); margin-inline: auto; font-family: var(--desk-type); }
+    #collectionsModule .collection-parallax-sticky {
+      display: grid; align-items: start;
+      grid-template-columns: minmax(178px, 1fr) minmax(0, 3.4fr) minmax(148px, .88fr);
+      gap: clamp(20px, 2.65vw, 46px);
+      min-height: 0; padding: 0;
+    }
+    #collectionsModule .collection-parallax-sticky > [data-parallax-factor] { display: none; }
+    .collection-rail, #collectionsModule .collection-gallery {
+      position: relative; min-width: 0;
+      border: 1px solid #746e5f69; border-radius: var(--ll-radius);
+      box-shadow: var(--ll-shadow); color: var(--desk-ink);
+    }
+    .collection-rail { padding: 24px 15px 18px; background: var(--ll-grain), #f5edda; transform: none; }
+    .collection-rail h2 { margin: 0 0 12px; font-size: 19px; }
+    .collection-rail .filter-chips {
+      display: grid; width: 100%; gap: 0; padding: 0; margin: 0;
+      border: 0; border-radius: 0; background: transparent; overflow: visible;
+    }
+    .collection-rail .filter-chip {
+      width: 100%; min-height: 36px; padding: 7px 10px; text-align: left; justify-content: flex-start;
+      border: 0; border-bottom: 1px solid #7692b46a; border-radius: 0;
+      background: transparent; color: var(--desk-ink); font: 400 13px var(--desk-type);
+    }
+    .collection-rail .filter-chip[aria-pressed="true"] { background: #f4e1a2; color: var(--desk-ink); }
+    .collection-rail .filter-chip:hover { background: #f7e9ae; }
+    .collection-rail .collection-group-control {
+      display: grid; margin: 17px 0 0; color: var(--desk-ink); font-size: 13px;
+    }
+    #collectionsModule .collection-gallery {
+      grid-column: 2; grid-row: 1; width: 100%; min-height: 600px;
+      padding: clamp(18px, 2.55vw, 42px); margin: 0;
+      background: var(--ll-grain), var(--desk-paper);
+    }
+    #collectionsModule .collection-gallery::before {
+      content: ""; position: absolute; top: -10px; left: 46%;
+      width: 68px; height: 20px; pointer-events: none;
+      background: #e5d8b9c9; transform: rotate(-4deg);
+    }
+    #collectionsModule .collection-desk-head {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+      gap: 12px; margin-bottom: 22px; color: var(--desk-ink);
+    }
+    #collectionsModule .collection-heading-block { display: grid; gap: 7px; }
+    #collectionsModule .collection-title-row h2 {
+      color: var(--desk-ink); font: 700 clamp(23px, 2.5vw, 36px)/1.2 var(--desk-type);
+      background: linear-gradient(transparent 60%, #f8e69a 60% 93%, transparent 93%);
+    }
+    #collectionsModule .collection-summary { color: #665f51; font: 400 12px var(--desk-type); text-transform: none; }
+    #collectionsModule .add-resource-button { min-width: 0; font: 400 13px var(--desk-type); }
+    #collectionsModule :is(.collection-list, .collection-stack-items) {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 214px), 1fr));
+    }
+    #collectionsModule .collection-list { padding: 6px 0 12px; }
+    #collectionsModule .collection-list[data-grouped="true"] {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+    }
+    #collectionsModule .collection-item {
+      min-height: 0; padding: 19px 16px; font-size: 13px; scroll-margin-top: 90px;
+    }
+    #collectionsModule .collection-name { font-family: var(--desk-type); font-size: 18px; }
+    #collectionsModule .collection-preview { font-family: var(--desk-type); font-size: 13px; }
+    #collectionsModule .collection-empty { color: #5e574c; }
+    .collection-stack summary { min-height: 48px; padding: 12px 14px; scroll-margin-top: 90px; }
+    .collection-stack summary strong { font-size: 15px; }
+    .modal-dialog { font-family: var(--desk-type); }
+    @media (max-width: 960px) {
+      #collectionsModule .collection-parallax-sticky { grid-template-columns: minmax(160px, 1fr) minmax(0, 3fr); }
+    }
+    @media (max-width: 650px) {
+      #collectionsModule .collection-parallax-sticky { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+      #collectionsModule .collection-gallery { grid-column: 1; grid-row: 2; min-height: 440px; }
+      .collection-rail .filter-chips { display: flex; flex-wrap: wrap; }
+      .collection-rail .filter-chip { width: auto; flex: 1; white-space: nowrap; }
+      .topbar .global-search input, .collection-rail select { font-size: 16px; }
+    }
+  </style>
 </head>
 <body data-theme="blueprint">
   <header class="topbar">
-    <a class="brand" href="#" aria-label="CoachOne 工作板">
+    <a class="brand" href="#" aria-label="Raven workboard">
       <span class="brand-mark" aria-hidden="true"></span>
-      <strong>CoachOne</strong>
-      <small>学习工作台</small>
+      <strong>Raven</strong>
     </a>
 
-    <nav class="primary-tabs" id="primaryTabs" data-active="notes" role="tablist" aria-label="工作区">
-      <button class="primary-tab" id="notesTab" type="button" role="tab" data-tab="notes" aria-selected="true" aria-controls="notebookModule">学习笔记 <small id="notesTabCount">03</small></button>
+    <nav class="primary-tabs" id="primaryTabs" data-active="notes" role="tablist" aria-label="Workspace">
+      <button class="primary-tab" id="notesTab" type="button" role="tab" data-tab="notes" aria-selected="true" aria-controls="notebookModule">Notebook <small id="notesTabCount">03</small></button>
       <button class="primary-tab" id="collectionsTab" type="button" role="tab" data-tab="collections" aria-selected="false" aria-controls="collectionsModule">Collections <small id="collectionsTabCount">06</small></button>
     </nav>
 
@@ -3313,9 +3856,9 @@
           <circle cx="11" cy="11" r="6.5"></circle>
           <path d="m16 16 4 4"></path>
         </svg>
-        <input id="globalSearch" type="search" placeholder="搜索笔记或收藏…" aria-label="搜索笔记或收藏">
+        <input id="globalSearch" type="search" placeholder="Search…" aria-label="Search notes or collections">
       </label>
-      <span class="saved-state" id="savedState">已保存</span>
+      <span class="saved-state" id="savedState">Saved</span>
     </div>
   </header>
 
@@ -3327,251 +3870,262 @@
       <aside class="note-rail">
         <span class="module-kicker">Notebook · 01</span>
         <div class="rail-title-row">
-          <h1 id="notebookHeading">学习笔记</h1>
+          <h1 id="notebookHeading">Notebook</h1>
           <span class="note-count" id="noteCount">03</span>
         </div>
 
-        <nav class="note-workspace-nav" aria-label="笔记功能">
+        <nav class="note-workspace-nav" aria-label="Notebook sections">
           <button type="button" data-note-subview="editor" aria-pressed="true">
-            <span>当前编辑</span><b>01</b>
+            <span>Editor</span><b>01</b>
           </button>
           <button type="button" data-note-subview="history" aria-pressed="false">
-            <span>历史全文</span><b id="historyNavCount">03</b>
+            <span>Documents</span><b id="historyNavCount">03</b>
           </button>
           <button type="button" data-note-subview="settings" aria-pressed="false">
-            <span>设置</span>
+            <span>Settings</span>
           </button>
         </nav>
 
         <button class="new-text-button" id="newTextButton" type="button">
-          <span aria-hidden="true">＋</span> 新文本
+          <span aria-hidden="true">＋</span> New note
         </button>
 
-        <ul class="note-list" id="noteList" aria-label="学习笔记列表"></ul>
+        <ul class="note-list" id="noteList" aria-label="Notebook entries"></ul>
 
         <div class="rail-footer">
           <span id="languageSummary">NL 2 · JP 1</span><br>
-          <span id="updatedSummary">最近编辑：今天</span>
+          <span id="updatedSummary">Last edited today</span>
         </div>
       </aside>
 
-      <article class="editor-sheet" id="editorSubview" aria-label="文本编辑器">
-        <div class="editor-meta">
+      <article class="editor-sheet" id="editorSubview" aria-label="Note editor">
+        <div class="editor-meta" id="noteDetails" tabindex="-1">
           <label>
-            <span hidden>学习语言</span>
-            <select id="noteLanguage" aria-label="学习语言">
-              <option value="NL">NL · 荷兰语</option>
-              <option value="EN">EN · 英语</option>
-              <option value="JP">JP · 日语</option>
-              <option value="DE">DE · 德语</option>
-              <option value="FR">FR · 法语</option>
+            <span hidden>Study language</span>
+            <select id="noteLanguage" aria-label="Study language">
+              <option value="NL">NL · Dutch</option>
+              <option value="EN">EN · English</option>
+              <option value="JP">JP · Japanese</option>
+              <option value="DE">DE · German</option>
+              <option value="FR">FR · French</option>
             </select>
           </label>
           <label>
-            <span hidden>学习日期</span>
-            <input id="noteDate" type="date" aria-label="学习日期">
+            <span hidden>Study date</span>
+            <input id="noteDate" type="date" aria-label="Study date">
           </label>
-          <button class="editor-meta-button" id="editorModeToggle" type="button" aria-pressed="false">阅读</button>
-          <button class="editor-meta-button" id="openMediaPanel" type="button">媒体</button>
-          <button class="editor-meta-button primary" id="saveFullText" type="button">保存全文</button>
-          <span class="edit-mode">Edit mode</span>
+          <button class="editor-meta-button" id="editorModeToggle" type="button" aria-pressed="false">Read</button>
+          <button class="editor-meta-button" id="openMediaPanel" type="button">Media</button>
+          <button class="editor-meta-button primary" id="saveFullText" type="button">Save note</button>
         </div>
 
-        <section class="media-drawer" id="mediaDrawer" aria-label="媒体" hidden>
+        <section class="media-drawer" id="mediaDrawer" aria-label="Media" hidden>
           <div class="media-drawer-head">
-            <strong>媒体</strong>
-            <button type="button" id="closeMediaDrawer" aria-label="关闭媒体">×</button>
+            <strong>Media</strong>
+            <button type="button" id="closeMediaDrawer" aria-label="Close media">×</button>
           </div>
           <div class="media-drawer-controls">
-            <select id="mediaType" aria-label="媒体类型">
-              <option value="video">视频</option>
-              <option value="audio">音频</option>
+            <select id="mediaType" aria-label="Media type">
+              <option value="video">Video</option>
+              <option value="audio">Audio</option>
             </select>
-            <input id="mediaUrl" type="url" placeholder="粘贴 YouTube、音频或文章链接…" aria-label="媒体链接">
-            <button type="button" id="attachMedia">保存链接</button>
-            <button type="button" id="removeMedia">删除</button>
+            <input id="mediaUrl" type="url" placeholder="Paste a YouTube, audio, or article URL…" aria-label="Media link">
+            <button type="button" id="attachMedia">Save link</button>
+            <button type="button" id="removeMedia">Delete</button>
           </div>
-          <p id="mediaStatus">链接会随当前全文保存在本机。</p>
+          <p id="mediaStatus">The link is saved locally with this note.</p>
           <div class="media-preview" id="mediaPreview" hidden></div>
         </section>
 
-        <input class="title-input" id="noteTitle" type="text" placeholder="未命名文本" aria-label="文本标题" autocomplete="off">
+        <input class="title-input" id="noteTitle" type="text" placeholder="Untitled note" aria-label="Note title" autocomplete="off">
 
-        <div class="editor-toolbar" aria-label="文本格式">
-          <button class="format-button" type="button" data-command="undo" aria-label="撤销">↶</button>
-          <button class="format-button" type="button" data-command="redo" aria-label="重做">↷</button>
+        <div class="editor-toolbar" aria-label="Text formatting">
+          <button class="format-button" type="button" data-command="undo" aria-label="Undo">↶</button>
+          <button class="format-button" type="button" data-command="redo" aria-label="Redo">↷</button>
           <span class="toolbar-rule" aria-hidden="true"></span>
-          <button class="format-button" type="button" data-command="bold" aria-label="粗体"><strong>B</strong></button>
-          <button class="format-button" type="button" data-command="italic" aria-label="斜体"><em>I</em></button>
-          <button class="format-button" type="button" data-command="underline" aria-label="下划线"><u>U</u></button>
-          <button class="format-button" type="button" data-command="hiliteColor" data-value="#eee39c" aria-label="高亮">H</button>
+          <button class="format-button" type="button" data-command="bold" aria-label="Bold"><strong>B</strong></button>
+          <button class="format-button" type="button" data-command="italic" aria-label="Italic"><em>I</em></button>
+          <button class="format-button" type="button" data-command="underline" aria-label="Underline"><u>U</u></button>
+          <button class="format-button" type="button" data-command="hiliteColor" data-value="#eee39c" aria-label="Highlight">H</button>
           <span class="toolbar-rule" aria-hidden="true"></span>
-          <button class="format-button" type="button" data-command="insertUnorderedList" aria-label="项目列表">≡</button>
-          <button class="format-button" type="button" data-command="formatBlock" data-value="blockquote" aria-label="引用">❝</button>
+          <button class="format-button" type="button" data-command="insertUnorderedList" aria-label="Bulleted list">≡</button>
+          <button class="format-button" type="button" data-command="formatBlock" data-value="blockquote" aria-label="Quote">❝</button>
           <details class="editor-more-tools">
-            <summary aria-label="更多编辑工具">•••</summary>
+            <summary aria-label="More formatting tools">•••</summary>
             <div>
-              <button type="button" data-command="insertOrderedList" aria-label="编号列表">1.</button>
-              <button type="button" data-command="justifyLeft" aria-label="左对齐">≡←</button>
-              <button type="button" data-command="justifyCenter" aria-label="居中">≡</button>
-              <button type="button" data-command="justifyRight" aria-label="右对齐">→≡</button>
-              <button type="button" data-command="indent" aria-label="增加缩进">⇥</button>
-              <button type="button" data-command="outdent" aria-label="减少缩进">⇤</button>
-              <button type="button" data-editor-action="link" aria-label="添加链接">↗</button>
-              <button type="button" data-command="formatBlock" data-value="h2" aria-label="章节标题">H2</button>
-              <button type="button" data-command="formatBlock" data-value="h3" aria-label="小标题">H3</button>
-              <button type="button" data-command="formatBlock" data-value="pre" aria-label="代码块">&lt;/&gt;</button>
-              <button type="button" data-editor-action="divider" aria-label="分隔线">―</button>
-              <button type="button" data-editor-action="table" aria-label="插入表格">▦</button>
-              <button type="button" data-command="superscript" aria-label="上标">x²</button>
-              <button type="button" data-command="subscript" aria-label="下标">x₂</button>
-              <button type="button" data-command="removeFormat" aria-label="清除格式">Tx</button>
+              <button type="button" data-command="insertOrderedList" aria-label="Numbered list">1.</button>
+              <button type="button" data-command="justifyLeft" aria-label="Align left">≡←</button>
+              <button type="button" data-command="justifyCenter" aria-label="Center">≡</button>
+              <button type="button" data-command="justifyRight" aria-label="Align right">→≡</button>
+              <button type="button" data-command="indent" aria-label="Indent">⇥</button>
+              <button type="button" data-command="outdent" aria-label="Outdent">⇤</button>
+              <button type="button" data-editor-action="link" aria-label="Insert link">↗</button>
+              <button type="button" data-command="formatBlock" data-value="h2" aria-label="Section heading">H2</button>
+              <button type="button" data-command="formatBlock" data-value="h3" aria-label="Subheading">H3</button>
+              <button type="button" data-command="formatBlock" data-value="pre" aria-label="Code block">&lt;/&gt;</button>
+              <button type="button" data-editor-action="divider" aria-label="Divider">―</button>
+              <button type="button" data-editor-action="table" aria-label="Insert table">▦</button>
+              <button type="button" data-command="superscript" aria-label="Superscript">x²</button>
+              <button type="button" data-command="subscript" aria-label="Subscript">x₂</button>
+              <button type="button" data-command="removeFormat" aria-label="Clear formatting">Tx</button>
             </div>
           </details>
         </div>
 
-        <div class="editor-area" id="editorArea" contenteditable="true" role="textbox" aria-multiline="true" aria-label="学习文本正文" spellcheck="true"></div>
+        <div class="editor-area" id="editorArea" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Note body" spellcheck="true"></div>
 
-        <section class="japanese-analyzer" id="japaneseAnalyzer" aria-label="日语解析" hidden>
+        <section class="japanese-analyzer" id="japaneseAnalyzer" aria-label="Japanese analyzer" hidden>
           <header>
-            <div><strong>日语解析</strong><small>分词 · 假名 · 罗马字</small></div>
-            <button type="button" id="toggleJapaneseAnalyzer">收起</button>
+            <div><strong>Japanese analyzer</strong><small>Segmentation · Kana · Romaji</small></div>
+            <button type="button" id="toggleJapaneseAnalyzer">Collapse</button>
           </header>
           <div id="japaneseAnalyzerBody">
             <div class="japanese-input-row">
-              <textarea id="japaneseAnalyzerText" maxlength="2000" placeholder="输入日语，或选取正文…" aria-label="需要解析的日语文本"></textarea>
-              <button type="button" id="useJapaneseSelection">选取正文</button>
-              <button type="button" id="analyzeJapanese">解析</button>
+              <textarea id="japaneseAnalyzerText" maxlength="2000" placeholder="Enter Japanese text or use the note…" aria-label="Japanese text to analyze"></textarea>
+              <button type="button" id="useJapaneseSelection">Use note text</button>
+              <button type="button" id="analyzeJapanese">Analyze</button>
             </div>
             <div class="japanese-options">
-              <label><input id="showJapaneseFurigana" type="checkbox" checked> 假名</label>
-              <label><input id="showJapaneseRomaji" type="checkbox" checked> 罗马字</label>
+              <label><input id="showJapaneseFurigana" type="checkbox" checked> Kana</label>
+              <label><input id="showJapaneseRomaji" type="checkbox" checked> Romaji</label>
             </div>
             <div class="japanese-analysis-result" id="japaneseAnalysisResult" hidden></div>
             <p id="japaneseAnalyzerStatus" role="status" aria-live="polite"></p>
           </div>
         </section>
 
-        <footer class="editor-foot">
-          <span id="wordCount">0 字</span>
-          <strong id="noteStatus">已保存到本机 · 刚刚</strong>
+        <footer class="editor-foot" id="noteStatusSection" tabindex="-1">
+          <span id="wordCount">0 words</span>
+          <strong id="noteStatus">Saved on this device · Just now</strong>
         </footer>
       </article>
 
-      <section class="history-sheet note-subview" id="historySubview" aria-label="历史全文" hidden>
+      <section class="history-sheet note-subview" id="historySubview" aria-label="Documents" hidden>
         <header class="history-head">
           <div>
             <span class="module-kicker">Archive · 02</span>
-            <h2>历史全文 <small id="historyTotalCount">03</small></h2>
-            <p>单击阅读；编辑会回到当前编辑。</p>
+            <h2>Documents <small id="historyTotalCount">03</small></h2>
+            <p>Open a note to read it or choose Edit.</p>
           </div>
           <div class="history-head-actions">
-            <button type="button" id="refreshHistory">刷新</button>
-            <button type="button" id="historyNewText">新建文本</button>
+            <button type="button" id="refreshHistory">Refresh</button>
+            <button type="button" id="historyNewText">New note</button>
           </div>
         </header>
 
         <div class="history-controls">
-          <input id="historySearch" type="search" placeholder="搜索标题、正文或备注…" aria-label="搜索历史全文">
-          <select id="historyLanguage" aria-label="历史全文语言">
-            <option value="all">全部语言</option>
-            <option value="NL">荷兰语</option>
-            <option value="EN">英语</option>
-            <option value="JP">日语</option>
-            <option value="DE">德语</option>
-            <option value="FR">法语</option>
+          <input id="historySearch" type="search" placeholder="Search title, text, or notes…" aria-label="Search documents">
+          <select id="historyLanguage" aria-label="Document language">
+            <option value="all">All languages</option>
+            <option value="NL">Dutch</option>
+            <option value="EN">English</option>
+            <option value="JP">Japanese</option>
+            <option value="DE">German</option>
+            <option value="FR">French</option>
           </select>
-          <select id="historySort" aria-label="历史全文排序">
-            <option value="updated">最近更新</option>
-            <option value="date">学习日期</option>
-            <option value="title">名称</option>
-            <option value="language">语言</option>
+          <select id="historySort" aria-label="Sort documents">
+            <option value="updated">Recently updated</option>
+            <option value="date">Study date</option>
+            <option value="title">Title</option>
+            <option value="language">Language</option>
           </select>
-          <button type="button" id="clearHistoryFilters">清除筛选</button>
+          <button type="button" id="clearHistoryFilters">Clear filters</button>
         </div>
 
         <div class="history-switches">
-          <div role="group" aria-label="历史全文范围">
-            <button type="button" data-history-scope="all" aria-pressed="true">全部</button>
-            <button type="button" data-history-scope="recent" aria-pressed="false">最近更新</button>
-            <button type="button" data-history-scope="trash" aria-pressed="false">回收站</button>
+          <div role="group" aria-label="Document scope">
+            <button type="button" data-history-scope="all" aria-pressed="true">All</button>
+            <button type="button" data-history-scope="recent" aria-pressed="false">Recently updated</button>
+            <button type="button" data-history-scope="trash" aria-pressed="false">Trash</button>
           </div>
-          <div role="group" aria-label="历史全文布局">
-            <button type="button" data-history-layout="list" aria-pressed="true">列表</button>
-            <button type="button" data-history-layout="grid" aria-pressed="false">网格</button>
+          <div role="group" aria-label="Document layout">
+            <button type="button" data-history-layout="list" aria-pressed="true">List</button>
+            <button type="button" data-history-layout="grid" aria-pressed="false">Grid</button>
           </div>
         </div>
 
         <div class="history-selection">
-          <label><input id="historySelectAll" type="checkbox"> 全选当前结果</label>
-          <span id="historySelectionCount">已选 0 项</span>
-          <button type="button" id="historyExportSelected" disabled>下载全文备份</button>
-          <button type="button" id="historyDeleteSelected" disabled>移入回收站</button>
+          <label><input id="historySelectAll" type="checkbox"> Select current results</label>
+          <span id="historySelectionCount">0 selected</span>
+          <button type="button" id="historyExportSelected" disabled>Download selected</button>
+          <button type="button" id="historyDeleteSelected" disabled>Move to trash</button>
         </div>
 
         <p class="history-status" id="historyStatus" role="status" aria-live="polite"></p>
 
-        <article class="history-reader" id="historyReader" hidden>
-          <header>
-            <button type="button" id="closeHistoryReader">返回列表</button>
-            <button type="button" id="editHistoryReader">编辑内容</button>
-          </header>
-          <h3 id="historyReaderTitle"></h3>
-          <p id="historyReaderMeta"></p>
-          <div id="historyReaderBody"></div>
-        </article>
+        <div id="documentResults" tabindex="-1">
+          <article class="history-reader" id="historyReader" hidden>
+            <header>
+              <button type="button" id="closeHistoryReader">Back to list</button>
+              <button type="button" id="editHistoryReader">Edit</button>
+            </header>
+            <h3 id="historyReaderTitle"></h3>
+            <p id="historyReaderMeta"></p>
+            <div id="historyReaderBody"></div>
+          </article>
 
-        <div class="history-results" id="historyResults" data-layout="list"></div>
+          <div class="history-results" id="historyResults" data-layout="list"></div>
+        </div>
       </section>
 
-      <section class="settings-sheet note-subview" id="settingsSubview" aria-label="设置" hidden>
+      <section class="settings-sheet note-subview" id="settingsSubview" aria-label="Settings" hidden>
         <span class="module-kicker">Settings · 03</span>
-        <h2>设置</h2>
+        <h2>Settings</h2>
 
-        <div class="settings-block">
+        <div class="settings-block" id="settingsDisplay" tabindex="-1">
           <div>
-            <h3>显示</h3>
-            <p>调整原型字号与界面语言。</p>
+            <h3>Display</h3>
+            <p>Choose the font for note titles and body text.</p>
           </div>
-          <label>界面语言
-            <select id="prototypeLanguage">
-              <option value="zh">中文</option>
-              <option value="en">English</option>
+          <label>Note font
+            <select id="prototypeTextFont">
+              <option value="hand">Kevin Sans</option>
+              <option value="sans">System Sans</option>
+              <option value="serif">Georgia</option>
+              <option value="mono">Monospace</option>
             </select>
           </label>
-          <label>全站字号
+          <label>Text size
             <input id="prototypeFontScale" type="range" min="90" max="125" step="5" value="100">
             <output id="prototypeFontScaleValue">100%</output>
           </label>
+          <p class="note-font-preview">A sentence worth keeping. <span lang="zh">一句值得记下的话。</span></p>
         </div>
 
-        <div class="settings-block">
+        <div class="settings-block" id="settingsPlayback" tabindex="-1">
           <div>
-            <h3>媒体与朗读</h3>
-            <p>应用于已嵌入音频与浏览器朗读。</p>
+            <h3>Media and speech</h3>
+            <p>Applies to embedded audio and read-aloud.</p>
           </div>
-          <label>播放速度
+          <label>Playback speed
             <select id="prototypeAudioSpeed">
-              <option value="0.7">慢速 · 0.7×</option>
-              <option value="0.85">较慢 · 0.85×</option>
-              <option value="1">正常 · 1.0×</option>
-              <option value="1.15">较快 · 1.15×</option>
+              <option value="0.7">Slow · 0.7×</option>
+              <option value="0.85">Slower · 0.85×</option>
+              <option value="1">Normal · 1.0×</option>
+              <option value="1.15">Faster · 1.15×</option>
             </select>
           </label>
         </div>
 
-        <div class="settings-block">
+        <div class="settings-block" id="settingsBackup" tabindex="-1">
           <div>
-            <h3>文件备份</h3>
-            <p>导出或恢复笔记、历史全文与 Collections。</p>
+            <h3>Backup</h3>
+            <p>Export or restore notes and collections.</p>
           </div>
-          <button type="button" id="downloadPrototypeBackup">下载备份</button>
-          <label class="restore-file">选择备份文件
+          <button type="button" id="downloadPrototypeBackup">Download backup</button>
+          <label class="restore-file">Choose backup file
             <input id="restorePrototypeBackup" type="file" accept="application/json,.json">
           </label>
           <p id="backupStatus" role="status" aria-live="polite"></p>
         </div>
       </section>
+
+      <aside class="note-outline" aria-labelledby="noteOutlineTitle">
+        <h2 id="noteOutlineTitle">On this page</h2>
+        <nav aria-labelledby="noteOutlineTitle">
+          <ul id="noteOutlineLinks"></ul>
+        </nav>
+      </aside>
     </section>
 
     <section class="collections-module tab-panel" id="collectionsModule" data-panel="collections" role="tabpanel" aria-labelledby="collectionsTab" hidden>
@@ -3581,29 +4135,40 @@
           <div class="collection-parallax-far" data-parallax-factor="0.4" aria-hidden="true"></div>
           <div class="collection-parallax-near" data-parallax-factor="0.7" aria-hidden="true"></div>
 
-          <header class="collection-desk-head">
-            <div class="collection-heading-block">
-              <span class="module-kicker">Collections · 02</span>
-              <div class="collection-title-row">
-                <h2 id="collectionsHeading">收藏夹</h2>
-              </div>
-              <p class="collection-summary"><span id="collectionCount">06</span> ITEMS · <span id="activeCollectionLabel">全部</span></p>
-            </div>
-            <div class="collection-head-actions">
-              <nav class="filter-chips" aria-label="收藏分类">
-                <button class="filter-chip" type="button" data-filter="all" aria-pressed="true">全部</button>
-                <button class="filter-chip" type="button" data-filter="video" aria-pressed="false">视频</button>
-                <button class="filter-chip" type="button" data-filter="article" aria-pressed="false">文章</button>
-                <button class="filter-chip" type="button" data-filter="tool" aria-pressed="false">工具</button>
-              </nav>
-              <button class="add-resource-button" id="addResourceButton" type="button" aria-label="添加收藏"><span aria-hidden="true">＋</span> 收藏</button>
-            </div>
-          </header>
+          <aside class="note-rail collection-rail" aria-labelledby="collectionFiltersTitle">
+            <h2 id="collectionFiltersTitle">Browse</h2>
+            <nav class="filter-chips" aria-label="Collection type">
+              <button class="filter-chip" type="button" data-filter="all" aria-pressed="true">All items</button>
+              <button class="filter-chip" type="button" data-filter="video" aria-pressed="false">Video</button>
+              <button class="filter-chip" type="button" data-filter="article" aria-pressed="false">Article</button>
+              <button class="filter-chip" type="button" data-filter="tool" aria-pressed="false">Tool</button>
+            </nav>
+            <label class="collection-group-control">
+              Stack by
+              <select id="collectionGroup">
+                <option value="none">No grouping</option>
+                <option value="language">Language</option>
+                <option value="tag">Tag</option>
+              </select>
+            </label>
+          </aside>
 
           <div class="collection-gallery">
-            <ul class="collection-list" id="collectionList" aria-label="收藏列表"></ul>
-            <div class="collection-empty" id="collectionEmpty" hidden>这一页还是空的。</div>
+            <header class="collection-desk-head">
+              <div class="collection-heading-block">
+                <div class="collection-title-row"><h2 id="collectionsHeading">Collections</h2></div>
+                <p class="collection-summary"><span id="collectionCount">06</span> items · <span id="activeCollectionLabel">All</span></p>
+              </div>
+              <button class="add-resource-button" id="addResourceButton" type="button"><span aria-hidden="true">＋</span> Add item</button>
+            </header>
+            <ul class="collection-list" id="collectionList" aria-label="Collection items"></ul>
+            <div class="collection-empty" id="collectionEmpty" hidden>No matching items.</div>
           </div>
+
+          <aside class="note-outline collection-outline" aria-labelledby="collectionOutlineTitle">
+            <h2 id="collectionOutlineTitle">On this page</h2>
+            <nav aria-labelledby="collectionOutlineTitle"><ul id="collectionOutlineLinks"></ul></nav>
+          </aside>
 
         </div>
       </div>
@@ -3615,39 +4180,59 @@
     <section class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="resourceModalTitle">
       <header class="modal-head">
         <div>
-          <span class="module-kicker">New collection</span>
-          <h2 id="resourceModalTitle">添加收藏</h2>
+          <h2 id="resourceModalTitle">Add item</h2>
         </div>
-        <button class="modal-close" id="closeResourceModal" type="button" aria-label="关闭">×</button>
+        <button class="modal-close" id="closeResourceModal" type="button" aria-label="Close">×</button>
       </header>
 
       <form class="resource-form" id="resourceForm">
         <label class="field-label">
-          名称
-          <input class="field-input" id="resourceTitle" type="text" placeholder="例如：荷兰语慢速新闻" autocomplete="off" required>
+          Title
+          <input class="field-input" id="resourceTitle" type="text" placeholder="e.g. Dutch news for learners" autocomplete="off" required>
         </label>
 
         <label class="field-label">
-          类型
+          Type
           <span class="custom-dropdown" id="resourceKindDropdown">
-            <button class="dropdown-trigger" id="resourceKindTrigger" type="button" aria-haspopup="listbox" aria-expanded="false">文章</button>
-            <span class="dropdown-menu" role="listbox" aria-label="收藏类型">
-              <button class="dropdown-option" type="button" role="option" data-kind-value="article" aria-selected="true">文章</button>
-              <button class="dropdown-option" type="button" role="option" data-kind-value="video" aria-selected="false">视频</button>
-              <button class="dropdown-option" type="button" role="option" data-kind-value="tool" aria-selected="false">工具</button>
+            <button class="dropdown-trigger" id="resourceKindTrigger" type="button" aria-haspopup="listbox" aria-expanded="false">Article</button>
+            <span class="dropdown-menu" role="listbox" aria-label="Item type">
+              <button class="dropdown-option" type="button" role="option" data-kind-value="article" aria-selected="true">Article</button>
+              <button class="dropdown-option" type="button" role="option" data-kind-value="video" aria-selected="false">Video</button>
+              <button class="dropdown-option" type="button" role="option" data-kind-value="tool" aria-selected="false">Tool</button>
             </span>
             <input id="resourceKind" type="hidden" value="article">
           </span>
         </label>
 
         <label class="field-label">
-          来源或备注
-          <input class="field-input" id="resourceDetail" type="text" placeholder="链接、来源或简短备注" autocomplete="off">
+          Source or note
+          <input class="field-input" id="resourceDetail" type="text" placeholder="Link, source, or short note" autocomplete="off">
         </label>
 
+        <label class="field-label">
+          Language
+          <select class="field-input" id="resourceLanguage">
+            <option value="">Unassigned</option>
+            <option value="NL">Dutch</option>
+            <option value="EN">English</option>
+            <option value="ZH">Chinese</option>
+            <option value="JP">Japanese</option>
+            <option value="DE">German</option>
+            <option value="FR">French</option>
+            <option value="ES">Spanish</option>
+            <option value="KO">Korean</option>
+            <option value="mul">Multiple languages</option>
+            <option value="other">Other</option>
+          </select>
+        </label>
+        <label class="field-label">
+          Tags
+          <input class="field-input" id="resourceTags" placeholder="e.g. Grammar, Speaking" aria-describedby="resourceTagsHelp">
+          <small id="resourceTagsHelp">Separate tags with commas.</small>
+        </label>
         <footer class="modal-actions">
-          <button class="modal-button" id="cancelResourceModal" type="button">取消</button>
-          <button class="modal-button primary" type="submit">加入 Collections</button>
+          <button class="modal-button" id="cancelResourceModal" type="button">Cancel</button>
+          <button class="modal-button primary" type="submit">Add to Collections</button>
         </footer>
       </form>
     </section>
@@ -3666,10 +4251,11 @@
         japaneseAnalyzerOpen: true,
         selectedNoteId: "note-nl",
         collectionFilter: "all",
+        collectionGroup: "none",
         historyLayout: "list",
         preferences: {
-          displayLanguage: "zh",
           fontScale: 100,
+          textFont: "hand",
           audioSpeed: 1
         },
         trashNotes: [],
@@ -3687,7 +4273,7 @@
             title: "ニュース・シャドーイング",
             language: "JP",
             date: "2026-11-23",
-            updated: "昨天",
+            updated: "Yesterday",
             content: "<p>今日はニュースの短い段落を使って、アクセントと間の取り方を練習する。</p><p>一度聞いてから、文章を見ないで言ってみる。</p>"
           },
           {
@@ -3695,17 +4281,17 @@
             title: "English presentation",
             language: "EN",
             date: "2026-11-21",
-            updated: "11月21日",
+            updated: "Nov 21",
             content: "<p>Opening: explain the problem in one sentence.</p><p>Keep each example concrete, then end with one clear recommendation.</p>"
           }
         ],
         resources: [
-          { id: "resource-1", title: "荷兰语发音：R 与 G", detail: "YouTube · 12 min", kind: "video", content: "跟读最小对立词，记录口型与喉音位置。\n重点听辨 Amsterdam R、G 与 ch。" },
-          { id: "resource-2", title: "常见可分动词整理", detail: "Dutch Grammar · 阅读 8 min", kind: "article", content: "opbellen · opgebeld\nmeebrengen · meegebracht\nuitnodigen · uitgenodigd" },
-          { id: "resource-3", title: "慢速新闻跟读清单", detail: "NPO Luister · 14 集", kind: "video", content: "NOS Journaal\nNPO Radio 1\nZondag met Lubach\n每周完成 3 段跟读并复盘。" },
-          { id: "resource-4", title: "本周语法：从句语序", detail: "Taalportaal · 备查", kind: "article", content: "主句：动词保持第二位。\n从句：变位动词移到句末。\n用 5 组例句做替换练习。" },
-          { id: "resource-5", title: "Forvo 发音词典", detail: "发音工具 · Dutch", kind: "tool", content: "按地区与说话人筛选真实发音。" },
-          { id: "resource-6", title: "DeepL Write", detail: "写作工具 · NL / EN", kind: "tool", content: "改写邮件和学习笔记，检查语气与自然度。" }
+          { id: "resource-1", language: "NL", tags: ["Pronunciation", "Speaking"], title: "荷兰语发音：R 与 G", detail: "YouTube · 12 min", kind: "video", content: "跟读最小对立词，记录口型与喉音位置。\n重点听辨 Amsterdam R、G 与 ch。" },
+          { id: "resource-2", language: "NL", tags: ["Grammar"], title: "常见可分动词整理", detail: "Dutch Grammar · 8 min read", kind: "article", content: "opbellen · opgebeld\nmeebrengen · meegebracht\nuitnodigen · uitgenodigd" },
+          { id: "resource-3", language: "NL", tags: ["Listening", "Speaking"], title: "慢速新闻跟读清单", detail: "NPO Luister · 14 episodes", kind: "video", content: "NOS Journaal\nNPO Radio 1\nZondag met Lubach\n每周完成 3 段跟读并复盘。" },
+          { id: "resource-4", language: "NL", tags: ["Grammar"], title: "本周语法：从句语序", detail: "Taalportaal · Reference", kind: "article", content: "主句：动词保持第二位。\n从句：变位动词移到句末。\n用 5 组例句做替换练习。" },
+          { id: "resource-5", language: "NL", tags: ["Pronunciation"], title: "Forvo 发音词典", detail: "Pronunciation tool · Dutch", kind: "tool", content: "按地区与说话人筛选真实发音。" },
+          { id: "resource-6", language: "mul", tags: ["Writing"], title: "DeepL Write", detail: "Writing tool · NL / EN", kind: "tool", content: "改写邮件和学习笔记，检查语气与自然度。" }
         ]
       };
 
@@ -3716,9 +4302,12 @@
       const noteDate = document.querySelector("#noteDate");
       const noteTitle = document.querySelector("#noteTitle");
       const editorArea = document.querySelector("#editorArea");
+      const noteOutlineLinks = document.querySelector("#noteOutlineLinks");
+      let outlineTargets = [];
       const wordCount = document.querySelector("#wordCount");
       const noteStatus = document.querySelector("#noteStatus");
       const collectionList = document.querySelector("#collectionList");
+      const collectionOutlineLinks = document.querySelector("#collectionOutlineLinks");
       const collectionEmpty = document.querySelector("#collectionEmpty");
       const collectionCount = document.querySelector("#collectionCount");
       const activeCollectionLabel = document.querySelector("#activeCollectionLabel");
@@ -3727,6 +4316,13 @@
       const toast = document.querySelector("#toast");
       const primaryTabs = document.querySelector("#primaryTabs");
       const resourceModal = document.querySelector("#resourceModal");
+      const collectionGroup = document.querySelector("#collectionGroup");
+      const resourceLanguage = document.querySelector("#resourceLanguage");
+      const resourceTags = document.querySelector("#resourceTags");
+      const collectionLanguages = new Map(Array.from(resourceLanguage.options, (option) => [option.value, option.textContent]));
+      const openStacks = new Set();
+      let editingResourceId = null;
+      let resourceModalOpener;
       const resourceForm = document.querySelector("#resourceForm");
       const resourceTitle = document.querySelector("#resourceTitle");
       const resourceDetail = document.querySelector("#resourceDetail");
@@ -3757,13 +4353,13 @@
       const historySort = document.querySelector("#historySort");
       const historySelectAll = document.querySelector("#historySelectAll");
       const historyStatus = document.querySelector("#historyStatus");
-      const prototypeLanguage = document.querySelector("#prototypeLanguage");
+      const prototypeTextFont = document.querySelector("#prototypeTextFont");
       const prototypeFontScale = document.querySelector("#prototypeFontScale");
       const prototypeAudioSpeed = document.querySelector("#prototypeAudioSpeed");
       const backupStatus = document.querySelector("#backupStatus");
-      const kindLabels = { video: "视频", article: "文章", tool: "工具" };
+      const kindLabels = { video: "Video", article: "Article", tool: "Tool" };
       const kindSymbols = { video: "▶", article: "↗", tool: "⌘" };
-      const languageLabels = { NL: "荷兰语", EN: "英语", JP: "日语", DE: "德语", FR: "法语" };
+      const languageLabels = { NL: "Dutch", EN: "English", JP: "Japanese", DE: "German", FR: "French" };
       let saveTimer = 0;
       let statusTimer = 0;
       let toastTimer = 0;
@@ -3821,19 +4417,19 @@
         window.clearTimeout(saveTimer);
         savedState.classList.remove("is-error");
         savedState.classList.add("is-saving");
-        savedState.textContent = "保存中";
-        noteStatus.textContent = "正在保存…";
+        savedState.textContent = "Saving";
+        noteStatus.textContent = "Saving…";
         saveTimer = window.setTimeout(() => {
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(persistableState()));
             savedState.classList.remove("is-saving", "is-error");
-            savedState.textContent = "已保存";
-            noteStatus.textContent = "已保存到本机 · 刚刚";
+            savedState.textContent = "Saved";
+            noteStatus.textContent = "Saved on this device · Just now";
           } catch (error) {
             savedState.classList.remove("is-saving");
             savedState.classList.add("is-error");
-            savedState.textContent = "保存失败";
-            noteStatus.textContent = "保存失败，请重试";
+            savedState.textContent = "Save failed";
+            noteStatus.textContent = "Could not save. Try again.";
             console.warn(error);
           }
         }, 180);
@@ -3876,7 +4472,7 @@
 
       function layoutCollectionMasonry() {
         masonryFrame = 0;
-        if (!collectionList || collectionList.hidden) return;
+        if (!collectionList || collectionList.hidden || collectionList.dataset.grouped === "true") return;
         const styles = getComputedStyle(collectionList);
         const rowHeight = Number.parseFloat(styles.gridAutoRows) || 8;
         const rowGap = Number.parseFloat(styles.rowGap) || 0;
@@ -3963,10 +4559,18 @@
         elements.forEach((element) => revealObserver.observe(element));
       }
 
-      function openResourceModal() {
+      function openResourceModal(resource = null) {
         window.clearTimeout(modalTimer);
+        resourceModalOpener = document.activeElement;
         resourceForm.reset();
-        resourceKind.value = state.collectionFilter === "all" ? "article" : state.collectionFilter;
+        editingResourceId = resource?.id ?? null;
+        document.querySelector("#resourceModalTitle").textContent = resource ? "Edit item" : "Add item";
+        resourceForm.querySelector('[type="submit"]').textContent = resource ? "Save changes" : "Add to Collections";
+        resourceTitle.value = resource?.title ?? "";
+        resourceDetail.value = resourceDetailLabel(resource?.detail ?? "");
+        resourceLanguage.value = collectionLanguages.has(resource?.language) ? resource.language : "";
+        resourceTags.value = tagsFor(resource).join(", ");
+        resourceKind.value = resource?.kind ?? (state.collectionFilter === "all" ? "article" : state.collectionFilter);
         setResourceKind(resourceKind.value);
         resourceModal.hidden = false;
         requestAnimationFrame(() => resourceModal.classList.add("is-open"));
@@ -3978,7 +4582,7 @@
         closeDropdown();
         modalTimer = window.setTimeout(() => {
           resourceModal.hidden = true;
-          document.querySelector("#addResourceButton").focus();
+          (resourceModalOpener?.isConnected ? resourceModalOpener : document.querySelector("#addResourceButton")).focus();
         }, 300);
       }
 
@@ -4038,111 +4642,29 @@
       function formatNoteDate(note) {
         const date = note?.date ? new Date(`${note.date}T12:00:00`) : null;
         const dateLabel = date && !Number.isNaN(date.valueOf())
-          ? new Intl.DateTimeFormat(state.preferences.displayLanguage === "en" ? "en-GB" : "zh-CN", {
+          ? new Intl.DateTimeFormat("en-GB", {
               year: "numeric",
               month: "short",
               day: "2-digit"
             }).format(date)
-          : "未设置日期";
+          : "No date";
         return `${languageLabels[note?.language] || note?.language || "—"} · ${dateLabel}`;
-      }
-
-      const interfaceEnglish = {
-        "学习笔记": "Study notes",
-        "收藏夹": "Collections",
-        "当前编辑": "Editor",
-        "历史全文": "Documents",
-        "设置": "Settings",
-        "新文本": "New text",
-        "媒体": "Media",
-        "保存全文": "Save document",
-        "阅读": "Read",
-        "编辑": "Edit",
-        "编辑模式": "Edit mode",
-        "刷新": "Refresh",
-        "新建文本": "New document",
-        "清除筛选": "Clear filters",
-        "全部": "All",
-        "最近更新": "Recent",
-        "回收站": "Trash",
-        "列表": "List",
-        "网格": "Grid",
-        "全选当前结果": "Select current results",
-        "下载全文备份": "Download selected",
-        "移入回收站": "Move to trash",
-        "显示": "Display",
-        "界面语言": "Interface language",
-        "全站字号": "Site font size",
-        "文件备份": "File backup",
-        "媒体与朗读": "Media & speech",
-        "播放速度": "Playback speed",
-        "下载备份": "Download backup",
-        "选择备份文件": "Choose backup file",
-        "视频": "Video",
-        "音频": "Audio",
-        "保存链接": "Save link",
-        "删除": "Delete",
-        "返回列表": "Back to list",
-        "编辑内容": "Edit",
-        "添加收藏": "Add collection",
-        "名称": "Title",
-        "类型": "Type",
-        "来源或备注": "Source or note",
-        "取消": "Cancel",
-        "加入 Collections": "Add to Collections",
-        "文章": "Article",
-        "工具": "Tool",
-        "日语解析": "Japanese analyzer",
-        "收起": "Collapse",
-        "展开": "Expand",
-        "解析": "Analyze",
-        "选取正文": "Use document",
-        "今天": "Today"
-      };
-
-      function translateInterface() {
-        const language = state.preferences.displayLanguage;
-        document.documentElement.lang = language === "en" ? "en" : "zh-CN";
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        let node;
-        while ((node = walker.nextNode())) {
-          if (node.parentElement?.closest("script, style, [contenteditable='true'], #editorArea, .collection-preview")) continue;
-          if (!Object.hasOwn(node, "__zhOriginal")) node.__zhOriginal = node.nodeValue;
-          const original = node.__zhOriginal;
-          if (language !== "en") {
-            node.nodeValue = original;
-            continue;
-          }
-          const label = original.trim();
-          if (!interfaceEnglish[label]) continue;
-          node.nodeValue = original.replace(label, interfaceEnglish[label]);
-        }
-        const placeholderTranslations = new Map([
-          ["搜索笔记、收藏…", "Search notes and collections…"],
-          ["搜索标题、正文或备注…", "Search title, text, or notes…"],
-          ["未命名文本", "Untitled document"],
-          ["粘贴 YouTube、音频或文章链接…", "Paste a YouTube, audio, or article URL…"]
-        ]);
-        document.querySelectorAll("[placeholder]").forEach((field) => {
-          if (!field.dataset.zhPlaceholder) field.dataset.zhPlaceholder = field.placeholder;
-          field.placeholder = language === "en"
-            ? placeholderTranslations.get(field.dataset.zhPlaceholder) || field.dataset.zhPlaceholder
-            : field.dataset.zhPlaceholder;
-        });
       }
 
       function applyPreferences() {
         const scale = Math.max(90, Math.min(125, Number(state.preferences.fontScale) || 100));
         state.preferences.fontScale = scale;
         document.body.style.zoom = String(scale / 100);
-        prototypeLanguage.value = state.preferences.displayLanguage;
         prototypeFontScale.value = String(scale);
+        prototypeTextFont.value = state.preferences.textFont;
+        state.preferences.textFont = prototypeTextFont.value || initialState.preferences.textFont;
+        prototypeTextFont.value = state.preferences.textFont;
+        document.querySelector("#notebookModule").dataset.textFont = state.preferences.textFont;
         prototypeAudioSpeed.value = String(state.preferences.audioSpeed || 1);
         document.querySelector("#prototypeFontScaleValue").textContent = `${scale}%`;
         mediaPreview.querySelectorAll("audio").forEach((audio) => {
           audio.playbackRate = Number(state.preferences.audioSpeed) || 1;
         });
-        translateInterface();
       }
 
       function setNoteSubview(name, { persist = true } = {}) {
@@ -4158,6 +4680,7 @@
         if (name !== "editor") mediaDrawer.hidden = true;
         if (name === "history") renderHistory();
         if (name === "settings") applyPreferences();
+        renderNoteOutline();
         if (persist) saveState();
       }
 
@@ -4166,8 +4689,8 @@
         mediaType.value = media?.type || "video";
         mediaUrl.value = media?.url || "";
         mediaStatus.textContent = media?.url
-          ? `${media.type === "audio" ? "音频" : "视频"}链接已随全文保存。`
-          : "链接会随当前全文保存在本机。";
+          ? `${media.type === "audio" ? "Audio" : "Video"} link saved with this note.`
+          : "The link is saved locally with this note.";
         renderMediaPreview();
       }
 
@@ -4199,7 +4722,7 @@
         const youtubeId = youtubeIdFromUrl(media.url);
         if (youtubeId && /^[\w-]{6,20}$/.test(youtubeId)) {
           const frame = document.createElement("iframe");
-          frame.title = "已保存的视频";
+          frame.title = "Saved video";
           frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(youtubeId)}?rel=0`;
           frame.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture";
           frame.allowFullscreen = true;
@@ -4210,7 +4733,7 @@
         link.href = media.url;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
-        link.textContent = "在新窗口打开已保存的媒体";
+        link.textContent = "Open saved media in a new tab";
         mediaPreview.append(link);
       }
 
@@ -4225,19 +4748,19 @@
           const parsed = new URL(url);
           if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("Unsupported URL");
         } catch (error) {
-          mediaStatus.textContent = "请输入完整的 http(s) 链接。";
+          mediaStatus.textContent = "Enter a full HTTP or HTTPS URL.";
           mediaUrl.focus();
           return;
         }
         note.media = { type: mediaType.value, url };
         note.updatedAt = Date.now();
-        note.updated = "刚刚";
-        mediaStatus.textContent = "链接已随全文保存。";
+        note.updated = "Just now";
+        mediaStatus.textContent = "Link saved with this note.";
         renderMediaPreview();
         renderNoteList();
         renderHistory();
         saveState();
-        announce("媒体链接已保存");
+        announce("Media link saved.");
       }
 
       function removeMediaLink() {
@@ -4245,7 +4768,7 @@
         if (!note) return;
         note.media = null;
         mediaUrl.value = "";
-        mediaStatus.textContent = "当前全文没有媒体链接。";
+        mediaStatus.textContent = "This note has no media link.";
         renderMediaPreview();
         note.updatedAt = Date.now();
         renderHistory();
@@ -4259,18 +4782,15 @@
         noteTitle.readOnly = reading;
         noteLanguage.disabled = reading;
         noteDate.disabled = reading;
-        editorModeToggle.textContent = reading ? "编辑" : "阅读";
+        editorModeToggle.textContent = reading ? "Edit" : "Read";
         editorModeToggle.setAttribute("aria-pressed", String(reading));
-        editorSubview.querySelector(".edit-mode").textContent = reading ? "Read mode" : "Edit mode";
-        translateInterface();
       }
 
       function updateJapaneseAnalyzer() {
         const visible = noteLanguage.value === "JP";
         japaneseAnalyzer.hidden = !visible;
         japaneseAnalyzerBody.hidden = !state.japaneseAnalyzerOpen;
-        document.querySelector("#toggleJapaneseAnalyzer").textContent = state.japaneseAnalyzerOpen ? "收起" : "展开";
-        translateInterface();
+        document.querySelector("#toggleJapaneseAnalyzer").textContent = state.japaneseAnalyzerOpen ? "Collapse" : "Expand";
       }
 
       const japaneseReadings = {
@@ -4337,13 +4857,13 @@
         const value = japaneseAnalyzerText.value.trim();
         const status = document.querySelector("#japaneseAnalyzerStatus");
         if (!value) {
-          status.textContent = "请输入需要解析的日语句子。";
+          status.textContent = "Enter Japanese text to analyze.";
           japaneseAnalyzerText.focus();
           return;
         }
         japaneseTokens = tokenizeJapanese(value);
         renderJapaneseAnalysis();
-        status.textContent = `已拆分 ${japaneseTokens.length} 个片段。`;
+        status.textContent = `${japaneseTokens.length} segments found.`;
       }
 
       function currentNote() {
@@ -4372,7 +4892,7 @@
           title: "",
           language: "NL",
           date: new Date().toISOString().slice(0, 10),
-          updated: "刚刚",
+          updated: "Just now",
           updatedAt: Date.now(),
           content: "",
           media: null,
@@ -4401,7 +4921,7 @@
 
         const sort = historySort.value;
         return notes.slice().sort((a, b) => {
-          if (sort === "title") return (a.title || "未命名文本").localeCompare(b.title || "未命名文本", "zh-CN");
+          if (sort === "title") return (a.title || "Untitled note").localeCompare(b.title || "Untitled note", "en-GB");
           if (sort === "language") return (a.language || "").localeCompare(b.language || "");
           if (sort === "date") return String(b.date || "").localeCompare(String(a.date || ""));
           return noteUpdatedTime(b) - noteUpdatedTime(a);
@@ -4418,11 +4938,11 @@
         const visibleIds = new Set(visibleNotes.map((note) => note.id));
         selectedHistoryIds = new Set([...selectedHistoryIds].filter((id) => visibleIds.has(id)));
         const count = selectedHistoryIds.size;
-        document.querySelector("#historySelectionCount").textContent = `已选 ${count} 项`;
+        document.querySelector("#historySelectionCount").textContent = `${count} selected`;
         document.querySelector("#historyExportSelected").disabled = count === 0;
         const deleteSelected = document.querySelector("#historyDeleteSelected");
         deleteSelected.disabled = count === 0;
-        deleteSelected.textContent = historyScope === "trash" ? "永久删除" : "移入回收站";
+        deleteSelected.textContent = historyScope === "trash" ? "Delete permanently" : "Move to trash";
         historySelectAll.checked = visibleNotes.length > 0 && visibleNotes.every((note) => selectedHistoryIds.has(note.id));
         historySelectAll.indeterminate = count > 0 && !historySelectAll.checked;
       }
@@ -4443,18 +4963,18 @@
         });
 
         historyResults.innerHTML = notes.length ? notes.map((note) => {
-          const title = note.title || "未命名文本";
-          const preview = plainText(note.content) || "这篇全文还没有正文。";
-          const mediaLabel = note.media?.url ? ` · ${note.media.type === "audio" ? "音频" : "视频"}` : "";
+          const title = note.title || "Untitled note";
+          const preview = plainText(note.content) || "This note is empty.";
+          const mediaLabel = note.media?.url ? ` · ${note.media.type === "audio" ? "Audio" : "Video"}` : "";
           const actions = historyScope === "trash"
-            ? `<button type="button" data-history-restore="${escapeHtml(note.id)}">恢复</button>
-               <button type="button" data-history-permanent="${escapeHtml(note.id)}">永久删除</button>`
-            : `<button type="button" data-history-open="${escapeHtml(note.id)}">阅读</button>
-               <button type="button" data-history-edit="${escapeHtml(note.id)}">编辑</button>
-               <button type="button" data-history-delete="${escapeHtml(note.id)}">回收</button>`;
+            ? `<button type="button" data-history-restore="${escapeHtml(note.id)}">Restore</button>
+               <button type="button" data-history-permanent="${escapeHtml(note.id)}">Delete permanently</button>`
+            : `<button type="button" data-history-open="${escapeHtml(note.id)}">Read</button>
+               <button type="button" data-history-edit="${escapeHtml(note.id)}">Edit</button>
+               <button type="button" data-history-delete="${escapeHtml(note.id)}">Trash</button>`;
           return `
             <article class="history-card" data-history-card="${escapeHtml(note.id)}">
-              <input type="checkbox" data-history-select="${escapeHtml(note.id)}" aria-label="选择 ${escapeHtml(title)}"${selectedHistoryIds.has(note.id) ? " checked" : ""}>
+              <input type="checkbox" data-history-select="${escapeHtml(note.id)}" aria-label="Select ${escapeHtml(title)}"${selectedHistoryIds.has(note.id) ? " checked" : ""}>
               <div>
                 <h3><button type="button" data-history-open="${escapeHtml(note.id)}">${escapeHtml(title)}</button></h3>
                 <small>${escapeHtml(formatNoteDate(note))}${mediaLabel}</small>
@@ -4463,10 +4983,9 @@
               <div class="history-card-actions">${actions}</div>
             </article>
           `;
-        }).join("") : `<div class="collection-empty">没有符合条件的全文。</div>`;
+        }).join("") : `<div class="collection-empty">No matching notes.</div>`;
 
         updateHistorySelection(notes);
-        translateInterface();
       }
 
       function findHistoryNote(id) {
@@ -4478,12 +4997,12 @@
         const note = findHistoryNote(id);
         if (!note) return;
         activeReaderId = id;
-        document.querySelector("#historyReaderTitle").textContent = note.title || "未命名文本";
+        document.querySelector("#historyReaderTitle").textContent = note.title || "Untitled note";
         document.querySelector("#historyReaderMeta").textContent = formatNoteDate(note);
         const media = note.media?.url && /^https?:\/\//i.test(note.media.url)
-          ? `<p><a href="${escapeHtml(note.media.url)}" target="_blank" rel="noopener noreferrer">打开已保存的${note.media.type === "audio" ? "音频" : "视频"}</a></p>`
+          ? `<p><a href="${escapeHtml(note.media.url)}" target="_blank" rel="noopener noreferrer">Open saved ${note.media.type === "audio" ? "Audio" : "Video"}</a></p>`
           : "";
-        document.querySelector("#historyReaderBody").innerHTML = `${media}${sanitizeNoteHtml(note.content) || "<p>这篇全文还没有正文。</p>"}`;
+        document.querySelector("#historyReaderBody").innerHTML = `${media}${sanitizeNoteHtml(note.content) || "<p>This note is empty.</p>"}`;
         historyResults.hidden = true;
         historyReader.hidden = false;
         historyReader.scrollIntoView({ block: "start", behavior: reducedMotionQuery.matches ? "auto" : "smooth" });
@@ -4513,7 +5032,7 @@
         loadEditor();
         renderHistory();
         saveState();
-        if (announceMove) announce("已移入回收站");
+        if (announceMove) announce("Moved to trash.");
       }
 
       function restoreNotes(ids, announceRestore = true) {
@@ -4526,14 +5045,14 @@
           ...note,
           id: existingIds.has(note.id) ? `note-${Date.now()}-${Math.random().toString(16).slice(2, 7)}` : note.id,
           trashedAt: undefined,
-          updated: "刚刚",
+          updated: "Just now",
           updatedAt: Date.now()
         })));
         selectedHistoryIds.clear();
         renderNoteList();
         renderHistory();
         saveState();
-        if (announceRestore) announce("全文已恢复");
+        if (announceRestore) announce("Note restored.");
       }
 
       function permanentlyDeleteNotes(ids) {
@@ -4542,7 +5061,7 @@
         selectedHistoryIds.clear();
         renderHistory();
         saveState();
-        announce("已永久删除");
+        announce("Permanently deleted.");
       }
 
       function downloadJson(payload, filename) {
@@ -4566,7 +5085,7 @@
           exportedAt: new Date().toISOString(),
           notes
         }, `coachone-documents-${new Date().toISOString().slice(0, 10)}.json`);
-        historyStatus.textContent = `已下载 ${notes.length} 篇全文。`;
+        historyStatus.textContent = `Downloaded ${notes.length} notes.`;
       }
 
       function downloadPrototypeBackup() {
@@ -4576,7 +5095,7 @@
           exportedAt: new Date().toISOString(),
           state: persistableState()
         }, `coachone-backup-${new Date().toISOString().slice(0, 10)}.json`);
-        backupStatus.textContent = "备份已下载。";
+        backupStatus.textContent = "Backup downloaded.";
       }
 
       async function restorePrototypeBackup(file) {
@@ -4585,7 +5104,7 @@
           const parsed = JSON.parse(await file.text());
           const candidate = parsed.state || parsed;
           if (!Array.isArray(candidate.notes)) throw new Error("Invalid backup");
-          if (!window.confirm("用此文件恢复原型数据？当前内容会被替换。")) return;
+          if (!window.confirm("Restore this backup? It will replace current prototype data.")) return;
 
           const restored = {
             ...clone(initialState),
@@ -4635,10 +5154,10 @@
           setActiveTab(state.activeTab || "notes", false);
           setNoteSubview(state.noteSubview || "editor", { persist: false });
           saveState();
-          backupStatus.textContent = "备份恢复完成。";
-          announce("备份已恢复");
+          backupStatus.textContent = "Backup restored.";
+          announce("Backup restored.");
         } catch (error) {
-          backupStatus.textContent = "无法读取这个备份文件。";
+          backupStatus.textContent = "Could not read this backup.";
           console.warn(error);
         } finally {
           document.querySelector("#restorePrototypeBackup").value = "";
@@ -4650,17 +5169,42 @@
         if (!note) return;
         captureEditor();
         if (!note.title.trim()) {
-          note.title = "未命名文本";
+          note.title = "Untitled note";
           noteTitle.value = note.title;
         }
         note.isDraft = false;
-        note.updated = "刚刚";
+        note.updated = "Just now";
         note.updatedAt = Date.now();
         renderNoteList();
         renderHistory();
         saveState();
-        noteStatus.textContent = "全文已保存到历史 · 刚刚";
-        announce("全文已保存");
+        noteStatus.textContent = "Saved to Documents · Just now";
+        announce("Note saved.");
+      }
+
+      function renderNoteOutline() {
+        const sections = {
+          editor: [["Note details", "#noteDetails"], ["Note body", "#editorArea"]],
+          history: [["Search and filters", "#historySearch"], ["Documents", "#documentResults"]],
+          settings: [["Display", "#settingsDisplay"], ["Playback", "#settingsPlayback"], ["Backup", "#settingsBackup"]]
+        };
+        const links = sections[state.noteSubview].map(([label, selector]) => ({
+          label, target: document.querySelector(selector)
+        }));
+        if (state.noteSubview === "editor") {
+          const headings = [...editorArea.querySelectorAll("h1, h2, h3, h4, h5, h6")]
+            .filter((heading) => heading.textContent.trim());
+          for (const heading of headings) {
+            links.push({ label: heading.textContent.trim(), target: heading, nested: true });
+          }
+          const analyzer = document.querySelector("#japaneseAnalyzer");
+          if (!analyzer.hidden) links.push({ label: "Japanese analyzer", target: analyzer });
+          links.push({ label: "Save status", target: document.querySelector("#noteStatusSection") });
+        }
+        outlineTargets = links.map(({ target }) => target);
+        noteOutlineLinks.innerHTML = links.map(({ label, nested }, index) =>
+          `<li${nested ? ' class="outline-heading"' : ""}><button type="button" data-outline-index="${index}">${escapeHtml(label)}</button></li>`
+        ).join("");
       }
 
       function updateWordCount() {
@@ -4668,7 +5212,8 @@
         const latinWords = text.match(/[A-Za-zÀ-ÿ]+(?:['’-][A-Za-zÀ-ÿ]+)*/g) || [];
         const cjkCharacters = text.match(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || [];
         const total = latinWords.length + cjkCharacters.length;
-        wordCount.textContent = `${total} 字词`;
+        wordCount.textContent = `${total} words and characters`;
+        renderNoteOutline();
       }
 
       function updateLanguageSummary() {
@@ -4692,12 +5237,12 @@
           <li>
             <button class="note-list-item" type="button" data-note-id="${escapeHtml(note.id)}"${note.id === state.selectedNoteId ? ' aria-current="page"' : ""}>
               <span class="note-list-main">
-                <strong>${escapeHtml(note.title || "未命名文本")}</strong>
-                <small>${escapeHtml(note.updated)}</small>
+                <strong>${escapeHtml(note.title || "Untitled note")}</strong>
+                <small>${escapeHtml(({ "昨天": "Yesterday", "刚刚": "Just now", "11月21日": "Nov 21" })[note.updated] || note.updated)}</small>
               </span>
               <span class="note-language">${escapeHtml(note.language)}</span>
             </button>
-            <button class="delete-note" type="button" data-delete-note="${escapeHtml(note.id)}" aria-label="删除 ${escapeHtml(note.title || "未命名文本")}">×</button>
+            <button class="delete-note" type="button" data-delete-note="${escapeHtml(note.id)}" aria-label="Delete ${escapeHtml(note.title || "Untitled note")}">×</button>
           </li>
         `).join("");
 
@@ -4705,7 +5250,6 @@
         document.querySelector("#notesTabCount").textContent = String(state.notes.length).padStart(2, "0");
         updateLanguageSummary();
         updateHistoryCounts();
-        translateInterface();
       }
 
       function loadEditor() {
@@ -4728,7 +5272,7 @@
         note.language = noteLanguage.value;
         note.date = noteDate.value;
         note.content = sanitizeNoteHtml(editorArea.innerHTML);
-        note.updated = "刚刚";
+        note.updated = "Just now";
         note.updatedAt = Date.now();
         note.isDraft = false;
         updateWordCount();
@@ -4756,54 +5300,129 @@
         renderNoteList();
         loadEditor();
         setNoteSubview("editor", { persist: false });
-        noteStatus.textContent = "输入后自动保存";
+        noteStatus.textContent = "Changes save as you type.";
         noteTitle.focus();
-        announce("新文本已准备好");
+        announce("New note ready.");
       }
 
       function deleteNote(id) {
         const note = state.notes.find((item) => item.id === id);
         if (!note) return;
-        if (!window.confirm(`将“${note.title || "未命名文本"}”移入回收站？`)) return;
+        if (!window.confirm(`Move “${note.title || "Untitled note"}” to trash?`)) return;
         moveNotesToTrash([id]);
+      }
+
+      function tagsFor(resource) {
+        return Array.isArray(resource?.tags) ? resource.tags.filter((tag) => typeof tag === "string" && tag.trim()) : [];
+      }
+
+      function languageFor(resource) {
+        return collectionLanguages.get(resource.language) || "Unassigned";
       }
 
       function filteredResources() {
         const query = globalSearch.value.trim().toLocaleLowerCase();
         return state.resources.filter((resource) => {
           const matchesFilter = state.collectionFilter === "all" || resource.kind === state.collectionFilter;
-          const searchable = `${resource.title} ${resource.detail} ${resource.content || ""} ${kindLabels[resource.kind]}`.toLocaleLowerCase();
+          const searchable = `${resource.title} ${resource.detail} ${resource.content || ""} ${kindLabels[resource.kind]} ${languageFor(resource)} ${tagsFor(resource).join(" ")}`.toLocaleLowerCase();
           return matchesFilter && (!query || searchable.includes(query));
         });
       }
 
-      function renderResources() {
-        const resources = filteredResources();
-        collectionList.innerHTML = resources.map((resource, index) => {
+      function resourceDetailLabel(detail) {
+        const legacyLabels = {
+          "Dutch Grammar · 阅读 8 min": "Dutch Grammar · 8 min read",
+          "NPO Luister · 14 集": "NPO Luister · 14 episodes",
+          "Taalportaal · 备查": "Taalportaal · Reference",
+          "发音工具 · Dutch": "Pronunciation tool · Dutch",
+          "写作工具 · NL / EN": "Writing tool · NL / EN",
+          "新收藏 · 刚刚添加": "Added just now"
+        };
+        return Object.hasOwn(legacyLabels, detail) ? legacyLabels[detail] : detail;
+      }
+
+      function renderResourceCard(resource) {
           const preview = escapeHtml(resource.content || resource.detail || "").replaceAll("\n", "<br>");
           return `
           <li class="collection-parallax-item">
-            <article class="collection-item reveal" data-resource-id="${escapeHtml(resource.id)}" data-kind="${escapeHtml(resource.kind)}" style="--reveal-delay:${Math.min(index * 45, 225)}ms">
-              <span class="artifact-index">${String(index + 1).padStart(2, "0")} / ${String(resources.length).padStart(2, "0")}</span>
+            <article class="collection-item is-visible" data-resource-id="${escapeHtml(resource.id)}" data-kind="${escapeHtml(resource.kind)}">
               <span class="collection-symbol" aria-hidden="true">${kindSymbols[resource.kind]}</span>
               <span class="collection-copy">
                 <span class="collection-name" contenteditable="true" spellcheck="false" data-resource-title="${escapeHtml(resource.id)}">${escapeHtml(resource.title)}</span>
-                <small class="collection-detail">${escapeHtml(resource.detail)}</small>
+                <small class="collection-detail">${escapeHtml(resourceDetailLabel(resource.detail))}</small>
                 <p class="collection-preview">${preview}</p>
               </span>
-              <span class="collection-kind">${kindLabels[resource.kind]}</span>
-              <button class="delete-resource" type="button" data-delete-resource="${escapeHtml(resource.id)}" aria-label="删除 ${escapeHtml(resource.title)}">×</button>
+              <div class="collection-card-footer">
+                <div class="collection-badges">
+                  <span>${escapeHtml(kindLabels[resource.kind] || "Item")}</span>
+                  <span>${escapeHtml(languageFor(resource))}</span>
+                  ${tagsFor(resource).map((tag) => `<span class="collection-tag">${escapeHtml(tag)}</span>`).join("")}
+                </div>
+                <button class="edit-resource" type="button" data-edit-resource="${escapeHtml(resource.id)}">Edit</button>
+              </div>
+              <button class="delete-resource" type="button" data-delete-resource="${escapeHtml(resource.id)}" aria-label="Delete ${escapeHtml(resource.title)}">×</button>
             </article>
           </li>
         `;
-        }).join("");
+      }
+
+      function renderResourceStacks(resources, grouping) {
+        const groups = new Map();
+        for (const resource of resources) {
+          const labels = grouping === "language" ? [languageFor(resource)] : tagsFor(resource);
+          for (const label of labels.length ? labels : ["Untagged"]) {
+            const key = labels.length ? `value:${label.toLocaleLowerCase()}` : "untagged";
+            if (!groups.has(key)) groups.set(key, { label, items: [] });
+            const items = groups.get(key).items;
+            if (!items.includes(resource)) items.push(resource);
+          }
+        }
+        return [...groups].sort(([, a], [, b]) => a.label.localeCompare(b.label, "en"))
+          .map(([key, { label, items }]) => `
+            <li class="collection-stack">
+              <details data-stack="${escapeHtml(key)}"${openStacks.has(key) ? " open" : ""}>
+                <summary>
+                  <strong>${escapeHtml(label)}</strong>
+                  <span>${items.length} ${items.length === 1 ? "item" : "items"}</span>
+                </summary>
+                <ul class="collection-stack-items" aria-label="${escapeHtml(label)}">
+                  ${items.map(renderResourceCard).join("")}
+                </ul>
+              </details>
+            </li>`).join("");
+      }
+
+      function renderCollectionOutline() {
+        const entries = [...collectionList.children];
+        collectionOutlineLinks.replaceChildren(...entries.map((entry, index) => {
+          const title = entry.querySelector("summary strong, .collection-name");
+          const item = document.createElement("li");
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.collectionJump = index;
+          button.textContent = title?.textContent.trim() || "Untitled item";
+          item.append(button);
+          return item;
+        }));
+        collectionOutlineLinks.closest("aside").hidden = entries.length === 0;
+      }
+
+      function renderResources() {
+        const resources = filteredResources();
+        const grouping = ["language", "tag"].includes(state.collectionGroup) ? state.collectionGroup : "none";
+        collectionGroup.value = grouping;
+        collectionList.dataset.grouped = String(grouping !== "none");
+        collectionList.innerHTML = grouping === "none"
+          ? resources.map(renderResourceCard).join("")
+          : renderResourceStacks(resources, grouping);
+        renderCollectionOutline();
 
         collectionList.hidden = resources.length === 0;
         collectionEmpty.hidden = resources.length !== 0;
         collectionCount.textContent = String(state.resources.length).padStart(2, "0");
         document.querySelector("#collectionsTabCount").textContent = String(state.resources.length).padStart(2, "0");
         activeCollectionLabel.textContent = state.collectionFilter === "all"
-          ? "全部"
+          ? "All"
           : kindLabels[state.collectionFilter];
 
         document.querySelectorAll(".filter-chip").forEach((button) => {
@@ -4814,36 +5433,46 @@
         masonryObserver?.disconnect();
         collectionList.querySelectorAll(".collection-item").forEach((card) => masonryObserver?.observe(card));
         queueCollectionMasonry();
-        translateInterface();
       }
 
-      function addResource() {
+      function saveResource() {
         const title = resourceTitle.value.trim();
         if (!title) {
           resourceTitle.focus();
           return;
         }
-        const kind = resourceKind.value;
-        const id = `resource-${Date.now()}`;
-        state.resources.unshift({
-          id,
+        const tags = new Map();
+        for (const value of resourceTags.value.split(/[,，]/)) {
+          const tag = value.trim();
+          if (tag && !tags.has(tag.toLocaleLowerCase())) tags.set(tag.toLocaleLowerCase(), tag);
+        }
+        const existing = state.resources.find((item) => item.id === editingResourceId);
+        const detail = resourceDetail.value.trim();
+        const fields = {
           title,
-          detail: resourceDetail.value.trim() || "新收藏 · 刚刚添加",
-          content: resourceDetail.value.trim() || "刚刚加入 Collections。",
-          kind
-        });
-        state.collectionFilter = kind;
+          detail,
+          kind: resourceKind.value,
+          language: resourceLanguage.value,
+          tags: [...tags.values()]
+        };
+        if (existing) {
+          if (existing.content === existing.detail) existing.content = detail;
+          Object.assign(existing, fields);
+        } else {
+          state.resources.unshift({ id: `resource-${Date.now()}`, ...fields, content: detail });
+        }
+        if (state.collectionFilter !== "all") state.collectionFilter = fields.kind;
         globalSearch.value = "";
         renderNoteList();
         renderResources();
         saveState();
         closeResourceModal();
-        announce("已添加到收藏夹");
+        announce(existing ? "Item updated." : "Added to Collections.");
       }
 
       function deleteResource(id) {
         const resource = state.resources.find((item) => item.id === id);
-        if (!resource || !window.confirm(`删除“${resource.title}”？`)) return;
+        if (!resource || !window.confirm(`Delete “${resource.title}”?`)) return;
         state.resources = state.resources.filter((item) => item.id !== id);
         renderResources();
         saveState();
@@ -4883,7 +5512,7 @@
       }
 
       document.querySelector("#newTextButton").addEventListener("click", addNote);
-      document.querySelector("#addResourceButton").addEventListener("click", openResourceModal);
+      document.querySelector("#addResourceButton").addEventListener("click", () => openResourceModal());
       noteRail.querySelector(".note-workspace-nav").addEventListener("click", (event) => {
         const button = event.target.closest("[data-note-subview]");
         if (button) setNoteSubview(button.dataset.noteSubview);
@@ -4892,7 +5521,7 @@
       document.querySelector("#historyNewText").addEventListener("click", addNote);
       document.querySelector("#refreshHistory").addEventListener("click", () => {
         renderHistory();
-        historyStatus.textContent = "历史全文已刷新。";
+        historyStatus.textContent = "Documents refreshed.";
       });
       document.querySelector("#saveFullText").addEventListener("click", finalizeCurrentNote);
       editorModeToggle.addEventListener("click", () => {
@@ -4923,8 +5552,8 @@
         const selection = window.getSelection()?.toString().trim();
         japaneseAnalyzerText.value = selection || editorArea.innerText.trim();
         document.querySelector("#japaneseAnalyzerStatus").textContent = selection
-          ? "已带入正文选区。"
-          : "已带入当前正文。";
+          ? "Selected text loaded."
+          : "Note text loaded.";
       });
       document.querySelector("#analyzeJapanese").addEventListener("click", analyzeJapaneseText);
       document.querySelector("#showJapaneseFurigana").addEventListener("change", renderJapaneseAnalysis);
@@ -4984,7 +5613,7 @@
         const deleteButton = event.target.closest("[data-history-delete]");
         if (deleteButton) {
           const note = findHistoryNote(deleteButton.dataset.historyDelete);
-          if (note && window.confirm(`将“${note.title || "未命名文本"}”移入回收站？`)) {
+          if (note && window.confirm(`Move “${note.title || "Untitled note"}” to trash?`)) {
             moveNotesToTrash([note.id]);
           }
           return;
@@ -4995,7 +5624,7 @@
           return;
         }
         const permanentButton = event.target.closest("[data-history-permanent]");
-        if (permanentButton && window.confirm("永久删除这篇全文？此操作无法撤销。")) {
+        if (permanentButton && window.confirm("Delete this note permanently?")) {
           permanentlyDeleteNotes([permanentButton.dataset.historyPermanent]);
         }
       });
@@ -5011,10 +5640,10 @@
         const ids = [...selectedHistoryIds];
         if (!ids.length) return;
         if (historyScope === "trash") {
-          if (window.confirm(`永久删除选中的 ${ids.length} 篇全文？此操作无法撤销。`)) {
+          if (window.confirm(`Permanently delete ${ids.length} selected notes?`)) {
             permanentlyDeleteNotes(ids);
           }
-        } else if (window.confirm(`将选中的 ${ids.length} 篇全文移入回收站？`)) {
+        } else if (window.confirm(`Move ${ids.length} selected notes to trash?`)) {
           moveNotesToTrash(ids);
         }
       });
@@ -5028,17 +5657,16 @@
         if (activeReaderId) editHistoryNote(activeReaderId);
       });
 
-      prototypeLanguage.addEventListener("change", () => {
-        state.preferences.displayLanguage = prototypeLanguage.value;
-        applyPreferences();
-        renderHistory();
-        saveState();
-      });
       prototypeFontScale.addEventListener("input", () => {
         state.preferences.fontScale = Number(prototypeFontScale.value);
         applyPreferences();
       });
       prototypeFontScale.addEventListener("change", saveState);
+      prototypeTextFont.addEventListener("change", () => {
+        state.preferences.textFont = prototypeTextFont.value;
+        applyPreferences();
+        saveState();
+      });
       prototypeAudioSpeed.addEventListener("change", () => {
         state.preferences.audioSpeed = Number(prototypeAudioSpeed.value);
         applyPreferences();
@@ -5074,6 +5702,17 @@
         updateJapaneseAnalyzer();
       });
       noteDate.addEventListener("change", captureEditor);
+      noteOutlineLinks.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-outline-index]");
+        if (!button) return;
+        const target = outlineTargets[Number(button.dataset.outlineIndex)];
+        if (!target || target.getClientRects().length === 0) return;
+        const focusable = target.matches("#noteDetails") ? target.querySelector("select") : target;
+        if (focusable.tabIndex < 0 && !focusable.hasAttribute("tabindex")) focusable.tabIndex = -1;
+        focusable.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "start" });
+      });
+
       editorArea.addEventListener("input", captureEditor);
 
       document.querySelector(".editor-toolbar").addEventListener("mousedown", (event) => {
@@ -5084,12 +5723,12 @@
         if (button.dataset.command) {
           document.execCommand(button.dataset.command, false, button.dataset.value || null);
         } else if (button.dataset.editorAction === "link") {
-          const url = window.prompt("输入链接地址", "https://");
+          const url = window.prompt("Enter a link URL", "https://");
           if (url && /^https?:\/\//i.test(url)) document.execCommand("createLink", false, url);
         } else if (button.dataset.editorAction === "divider") {
           document.execCommand("insertHorizontalRule");
         } else if (button.dataset.editorAction === "table") {
-          document.execCommand("insertHTML", false, "<table><tbody><tr><td>内容</td><td>内容</td></tr><tr><td>内容</td><td>内容</td></tr></tbody></table><p><br></p>");
+          document.execCommand("insertHTML", false, "<table><tbody><tr><td>Text</td><td>Text</td></tr><tr><td>Text</td><td>Text</td></tr></tbody></table><p><br></p>");
         }
         button.closest("details")?.removeAttribute("open");
         captureEditor();
@@ -5119,7 +5758,7 @@
 
       resourceForm.addEventListener("submit", (event) => {
         event.preventDefault();
-        addResource();
+        saveResource();
       });
 
       document.querySelector("#closeResourceModal").addEventListener("click", closeResourceModal);
@@ -5139,18 +5778,53 @@
         resourceKindTrigger.focus();
       });
 
+      collectionGroup.addEventListener("change", () => {
+        state.collectionGroup = collectionGroup.value;
+        openStacks.clear();
+        renderResources();
+        saveState();
+      });
+
+      collectionList.addEventListener("toggle", (event) => {
+        const stack = event.target;
+        if (!stack.matches("details[data-stack]") || !stack.isConnected) return;
+        if (stack.open) openStacks.add(stack.dataset.stack);
+        else openStacks.delete(stack.dataset.stack);
+      }, true);
+
+      collectionOutlineLinks.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-collection-jump]");
+        if (!button) return;
+        const entry = collectionList.children[Number(button.dataset.collectionJump)];
+        const stack = entry?.querySelector("details");
+        const target = stack?.querySelector("summary") || entry?.querySelector(".collection-item");
+        if (!target) return;
+        if (stack) stack.open = true;
+        else target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "start" });
+      });
+
       collectionList.addEventListener("input", (event) => {
         const editable = event.target.closest("[data-resource-title]");
         if (!editable) return;
         const resource = state.resources.find((item) => item.id === editable.dataset.resourceTitle);
         if (!resource) return;
         resource.title = editable.textContent.trim();
+        if (collectionList.dataset.grouped === "false") {
+          const index = [...collectionList.children].indexOf(editable.closest(".collection-parallax-item"));
+          const outlineButton = collectionOutlineLinks.children[index]?.firstElementChild;
+          if (outlineButton) outlineButton.textContent = resource.title || "Untitled item";
+        }
         editable.closest(".collection-item")?.querySelector("[data-delete-resource]")
-          ?.setAttribute("aria-label", `删除 ${resource.title || "未命名收藏"}`);
+          ?.setAttribute("aria-label", `Delete ${resource.title || "Untitled item"}`);
         saveState();
       });
 
       collectionList.addEventListener("click", (event) => {
+        const editButton = event.target.closest("[data-edit-resource]");
+        const resource = state.resources.find((item) => item.id === editButton?.dataset.editResource);
+        if (resource) openResourceModal(resource);
         const deleteButton = event.target.closest("[data-delete-resource]");
         if (deleteButton) deleteResource(deleteButton.dataset.deleteResource);
       });
@@ -5165,6 +5839,11 @@
       });
 
       document.addEventListener("keydown", (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && globalSearch.getClientRects().length && resourceModal.hidden) {
+          event.preventDefault();
+          globalSearch.focus();
+          return;
+        }
         if (event.key !== "Escape") return;
         if (resourceKindDropdown.classList.contains("is-open")) {
           closeDropdown();

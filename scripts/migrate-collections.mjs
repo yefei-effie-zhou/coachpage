@@ -101,6 +101,10 @@ async function main() {
     ]) {
       db.exec(await readFile(resolve(root, file), 'utf8'));
     }
+    if (!db.prepare('PRAGMA table_info(collection_resources)').all().some(column => column.name === 'rating')) {
+      db.exec(await readFile(resolve(root, 'migrations/0006_collection_desk_metadata.sql'), 'utf8'));
+      db.exec(await readFile(resolve(root, 'migrations/0007_paper_style.sql'), 'utf8'));
+    }
     const existing = db.prepare('SELECT checksum,state FROM app_schema_migrations WHERE version=?').get(model.migrationVersion);
     if (existing && existing.checksum !== model.checksum) {
       throw new Error('Migration version already exists with a different checksum; refusing to overwrite it.');

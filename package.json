@@ -10,9 +10,13 @@
     "check": "node --check assets/app.js && node --check assets/sync-v2.js && node --check worker.js && node --check worker/collections.js && node --check scripts/lib/collections-migration.mjs && node --check scripts/migrate-collections.mjs && node --check scripts/verify-collections.mjs && node --check scripts/render-collections-mode.mjs",
     "collections:migrate": "node scripts/migrate-collections.mjs",
     "collections:verify": "node scripts/verify-collections.mjs",
-    "collections:mode": "node scripts/render-collections-mode.mjs"
+    "collections:mode": "node scripts/render-collections-mode.mjs",
+    "test:frontend": "playwright test"
   },
   "dependencies": {
+    "@fontsource-variable/noto-sans-jp": "^5.3.1",
+    "@fontsource-variable/noto-sans-sc": "^5.3.1",
+    "@fontsource-variable/source-sans-3": "^5.3.1",
     "@tiptap/core": "^3.31.3",
     "@tiptap/extension-highlight": "^3.31.3",
     "@tiptap/extension-placeholder": "^3.31.3",
@@ -24,6 +28,7 @@
     "@tiptap/starter-kit": "^3.31.3"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "fake-indexeddb": "^6.2.8",
     "vite": "^7.2.2"
   }

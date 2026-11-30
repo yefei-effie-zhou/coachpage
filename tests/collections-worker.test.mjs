@@ -159,6 +159,8 @@ async function seededDatabase() {
     '../migrations/0001_collections_migration_runtime.sql',
     '../migrations/0002_collections_schema.sql',
     '../migrations/0003_collections_indexes.sql',
+    '../migrations/0006_collection_desk_metadata.sql',
+    '../migrations/0007_paper_style.sql',
   ]) {
     sqlite.exec(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
@@ -440,6 +442,49 @@ test('Collections operations and atomic commands keep canonical and compatibilit
   assert.deepEqual(resource1.data.deck_ids, []);
   assert.deepEqual(resource2.data.tag_ids, []);
   assert.equal(resource2.deleted, true);
+});
+
+test('Desk ratings, murmurs, covers and paper styles round-trip through both sync projections', async () => {
+  const initial = (await call('/api/collections/state')).payload;
+  const resource = initial.objects.find(object => object.id === 'resource-1');
+  const settings = initial.objects.find(object => object.entity === 'settings');
+  const note = { id: 'note-1', text: 'Café\n映画と中文', created_at: '2026-02-01T00:00:00.000Z', updated_at: '2026-02-02T00:00:00.000Z' };
+  const update = (object, opId, patch, kind = 'patch') => call('/api/collections/operations', {
+    method: 'POST', body: {
+      protocol: 2, epoch: initial.epoch, opId, entity: object.entity,
+      id: object.id, baseRevision: object.revision, kind, patch,
+    },
+  });
+  assert.equal((await update(resource, 'desk-rating-notes', { rating: 8, murmurs: [note], paper_style: 'receipt/mixed/graph/sticky/washi-dots/clip' })).response.status, 200);
+  assert.equal((await update(settings, 'desk-cover', {
+    decks: settings.data.decks.map(deck => ({ ...deck, cover_color: 'sage', paper_style: 'sticky-pink' })),
+  })).response.status, 200);
+  let latest;
+  for (const path of ['/api/collections/state', '/api/sync/state']) {
+    const response = await call(path);
+    assert.equal(response.response.status, 200);
+    latest = response.payload.objects.find(object => object.id === resource.id);
+    assert.equal(latest.data.rating, 8);
+    assert.equal(latest.data.paper_style, 'receipt/mixed/graph/sticky/washi-dots/clip');
+    assert.equal(response.payload.objects.find(object => object.entity === 'settings').data.decks[0].paper_style, 'sticky-pink');
+    assert.deepEqual(latest.data.murmurs, [note]);
+    assert.equal(response.payload.objects.find(object => object.entity === 'settings').data.decks[0].cover_color, 'sage');
+  }
+  assert.equal((await update(latest, 'desk-delete', {}, 'delete')).response.status, 200);
+  const deleted = (await call('/api/collections/state')).payload.objects.find(object => object.id === resource.id);
+  assert.equal(deleted.deleted, true);
+  assert.deepEqual(deleted.data.murmurs, [note]);
+  assert.equal((await update(deleted, 'desk-restore', {}, 'restore')).response.status, 200);
+  latest = (await call('/api/collections/state')).payload.objects.find(object => object.id === resource.id);
+  assert.equal(latest.deleted, false);
+  assert.equal(latest.data.rating, 8);
+  assert.deepEqual(latest.data.murmurs, [note]);
+  assert.equal((await update(latest, 'desk-clear', { rating: null, murmurs: [], paper_style: null })).response.status, 200);
+  const cleared = (await call('/api/collections/state')).payload.objects.find(object => object.id === resource.id);
+  assert.equal(cleared.data.rating ?? null, null);
+  assert.equal(cleared.data.paper_style ?? null, null);
+  assert.deepEqual(cleared.data.murmurs ?? [], []);
+  assert.equal(cleared.data.status, resource.data.status);
 });
 
 test('Collections writes honor read-only mode', async () => {
@@ -842,4 +887,26 @@ test('retired mode serves and updates the compatibility projection while disabli
   });
   assert.equal(result.response.status, 503);
   assert.equal(result.payload.code, 'collections_retired');
+});
+
+test('manual order is acknowledged and projected without changing memberships or resource revisions', async () => {
+  const initial = (await call('/api/collections/state')).payload;
+  const settings = initial.objects.find(object => object.entity === 'settings');
+  const deck = settings.data.decks[0].id;
+  const resources = initial.objects.filter(object => object.entity === 'resource');
+  const manual_order = { desk: [deck], ['deck:' + deck]: ['resource-1'], unsorted: ['resource-deleted'] };
+  const body = {
+    protocol: 2, epoch: initial.epoch, opId: 'manual-order', entity: 'settings', id: 'resources',
+    kind: 'patch', baseRevision: settings.revision, patch: { manual_order },
+  };
+  const acknowledgement = await call('/api/collections/operations', { method: 'POST', body });
+  assert.equal(acknowledgement.response.status, 200);
+  assert.deepEqual(acknowledgement.payload.object.data.manual_order, manual_order);
+  const secondDevice = (await call('/api/collections/state')).payload;
+  assert.deepEqual(secondDevice.objects.find(object => object.entity === 'settings').data.manual_order, manual_order);
+  assert.deepEqual(secondDevice.objects.filter(object => object.entity === 'resource'), resources);
+  assert.equal((await call('/api/collections/verify')).payload.ok, true);
+  const replay = await call('/api/collections/operations', { method: 'POST', body });
+  assert.equal(replay.response.status, 200);
+  assert.equal(replay.payload.head, acknowledgement.payload.head);
 });

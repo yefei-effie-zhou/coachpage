@@ -1,11 +1,32 @@
+import { mountToolbarIcons, toolbarIcon } from './toolbar-icons.js';
+import { applyPaperStock } from './paper-foundations.js';
+import { paperFace, paperLayout, resourcePaper } from './paper-materials.js';
+import { englishInterface } from './interface-en.js';
+import { collectionStacks, collectionSearchIndex, searchCollection, highlightCollectionText, coverColors } from './collection-desk.js';
 import { createFeedback } from './ui-feedback.js';
 import { createFloatingMediaObserver } from './media-observer.js';
 import { NotebookSync } from './sync-v2.js';
 import { createEditorAdapter } from './editor-adapter.js';
 
-const FEATURES = Object.freeze({ conversation: false });
-const NOTEBOOK_VIEWS = ['editor', 'history', 'cards', 'daily-review', 'settings'];
+mountToolbarIcons(document);
+
+const FEATURES = Object.freeze({ conversation: false, dailyReview: false });
+const DEFAULT_DOCUMENT_TITLE = 'Untitled document';
+const DEFAULT_SITE_FONT_SCALE = 0.9;
+const LEGACY_DEFAULT_DOCUMENT_TITLES = new Set([
+  '荷兰语文本', '日语文本', '英语文本', '未命名文本',
+  '荷兰语 transcript', '日语 transcript', '英语 transcript', 'Dutch document',
+]);
+const NOTEBOOK_VIEWS = ['editor', 'history', 'cards', 'settings'];
+if (FEATURES.dailyReview) NOTEBOOK_VIEWS.push('daily-review');
 if (FEATURES.conversation) NOTEBOOK_VIEWS.push('conversation');
+function notebookViewFallback(view) {
+  if (!FEATURES.dailyReview && view === 'daily-review') return 'cards';
+  return NOTEBOOK_VIEWS.includes(view) ? view : 'editor';
+}
+document.querySelectorAll('[data-daily-review-control]').forEach(control => {
+  control.hidden = !FEATURES.dailyReview;
+});
 document.documentElement.dataset.conversationEnabled = String(FEATURES.conversation);
 if (!FEATURES.conversation) {
   const url = new URL(location.href);
@@ -22,6 +43,9 @@ if (!FEATURES.conversation) {
   const { notify, confirmAction } = createFeedback($);
   const editor = $('#editor'), editorMount = $('#editorMount'), pop = $('#selectionPop'),
         dialog = $('#noteDialog'), reviewView = $('#reviewView'), dailyReviewView = $('#dailyReviewView');
+  const siteFontScaleInput = $('#siteFontScale');
+  const minSiteFontScale = Number(siteFontScaleInput.min) / 100;
+  const maxSiteFontScale = Number(siteFontScaleInput.max) / 100;
 
   // ── 常量 ─────────────────────────────────────────
   const defaultIntervals = [1, 2, 4, 7, 15, 30, 60];
@@ -74,7 +98,9 @@ if (!FEATURES.conversation) {
   let engine = null, collectionsEngine = null, collectionsRecoveryEngine = null;
   let syncInitialized = false, syncBusy = false, networkGeneration = 0;
   let projectionRenderTimer = 0, flushTimer = 0, syncPanelBusy = false;
-  let lastSyncAttempt = 0, syncFailure = '', flushAfterSync = false;
+  let lastSyncAttempt = 0, syncFailure = '', flushAfterSync = false, syncFlight = null, syncRunId = 0;
+  let collectionsProbe = null;
+  let localSaveFailed = false;
   const syncRequests = new Set();
   const settingsDirtyRows = new Set();
   let resourceLanguageMapped = false, resourceFormBusy = false, resourceSettingsBusy = false;
@@ -86,7 +112,7 @@ if (!FEATURES.conversation) {
   // ── 状态 ─────────────────────────────────────────
   let state = JSON.parse(localStorage.getItem(key) || 'null') ||
     (migration.scope === initialScope && legacyState ? structuredClone(legacyState) : null) || {
-    title: '荷兰语文本',
+    title: DEFAULT_DOCUMENT_TITLE,
     html: '',
     items: [],
     videoUrl: ''
@@ -94,10 +120,10 @@ if (!FEATURES.conversation) {
   state.videoUrl = state.videoUrl || '';
   state.schemaVersion = 2;
   state.audioUrl = state.audioUrl || '';
-  state.displayLanguage = state.displayLanguage === 'en' ? 'en' : 'zh';
-  // null 表示默认 100%，不能通过 Number(null) 被刷新转换为最小字号 90%。
+  state.displayLanguage = 'en';
+  // Keep null as the default so the stored preference can follow future defaults.
   state.siteFontScale = state.siteFontScale != null && state.siteFontScale !== '' && Number.isFinite(Number(state.siteFontScale))
-    ? Math.min(1.25, Math.max(.9, Number(state.siteFontScale)))
+    ? Math.min(maxSiteFontScale, Math.max(minSiteFontScale, Number(state.siteFontScale)))
     : null;
   state.currentLanguage = ['en', 'nl', 'ja'].includes(state.currentLanguage) ? state.currentLanguage : 'nl';
   state.cardLanguage = ['en', 'nl', 'ja'].includes(state.cardLanguage) ? state.cardLanguage : 'nl';
@@ -122,12 +148,20 @@ if (!FEATURES.conversation) {
   state.items = Array.isArray(state.items) ? state.items : [];
   state.editorAnnotations = Array.isArray(state.editorAnnotations) ? state.editorAnnotations : [];
   state.reviewLog = state.reviewLog && typeof state.reviewLog === 'object' ? state.reviewLog : {};
-  state.lastNotebookView = NOTEBOOK_VIEWS.includes(state.lastNotebookView) ? state.lastNotebookView : 'editor';
+  state.lastNotebookView = notebookViewFallback(state.lastNotebookView);
   state.archiveSort = ['updated', 'date', 'title', 'language'].includes(state.archiveSort) ? state.archiveSort : 'updated';
+  state.flashcardLayout = state.flashcardLayout === 'list' ? 'list' : 'card';
   state.archiveLayout = state.archiveLayout === 'grid' ? 'grid' : 'list';
   let archiveScope = 'all', archiveQuery = '', archiveLanguage = 'all', archiveDetailId = '';
-  let archiveVisibleRecords = [], archiveDetailSignature = '', archiveBatchBusy = false, archiveDetailTimer = 0;
+  let archiveVisibleRecords = [], archiveDetailSignature = '', archiveBatchBusy = false;
+  for (const [selector, stock] of [['#workspace', 'paper'], ['#archiveView', 'paper'],
+    ['.app .side', 'index-card'], ['#notebookOutline', 'slip'],
+    ['dialog', 'slip']]) {
+    for (const host of document.querySelectorAll(selector)) applyPaperStock(host, stock);
+  }
+
   const archiveSelectedIds = new Set(), archiveBusyIds = new Set();
+  let selectingArchives = false;
   state.editingArchiveId = state.editingArchiveId || '';
   state.chatLanguage = ['en', 'nl', 'ja'].includes(state.chatLanguage) ? state.chatLanguage : 'en';
   state.chatMode = state.chatMode === 'roleplay' ? 'roleplay' : 'friend';
@@ -182,12 +216,10 @@ if (!FEATURES.conversation) {
     $('#editorTools').hidden = reading;
     const modeToggle = $('#editorModeToggle');
     if (!modeToggle) return;
-    modeToggle.classList.toggle('is-editing', !reading);
-    modeToggle.classList.toggle('is-reading', reading);
-    modeToggle.setAttribute('aria-label', reading
-      ? '当前为阅读模式，点击切换到编辑模式'
-      : '当前为编辑模式，点击切换到阅读模式');
-    modeToggle.title = reading ? '切换到编辑模式' : '切换到阅读模式';
+    modeToggle.hidden = !canEdit || !reading;
+    $('#editorReadMode').hidden = !canEdit || reading;
+    $('#docTitle').readOnly = reading;
+    setSaveModeUI();
   }
 
   function applyLanguageAssistantState() {
@@ -226,8 +258,6 @@ if (!FEATURES.conversation) {
         migration,
       };
       localStorage.setItem(backupKey, JSON.stringify(payload));
-      const status = $('#backupStatus');
-      if (status) status.textContent = `最近备份：${new Intl.DateTimeFormat(state.displayLanguage === 'en' ? 'en-US' : 'zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(payload.savedAt))}`;
       return true;
     } catch (error) {
       console.warn('本地备份失败:', error.message);
@@ -256,31 +286,42 @@ if (!FEATURES.conversation) {
     '收藏工作台':'Collections','快速保存，再用类型、标签与收藏册慢慢整理。':'Save quickly, then organize with types, tags, and decks.','管理收藏册':'Manage decks','全部项目':'All items','更多信息':'More details','旧主题（可选）':'Legacy topic (optional)','保留旧分类信息…':'Preserve legacy category details…','标签':'Tags','收藏册':'Decks','搜索或选择标签…':'Search or select tags…','搜索收藏册…':'Search decks…','旧主题筛选':'Legacy topic filter','全部旧主题':'All legacy topics','标签筛选':'Tag filter','收藏册筛选':'Deck filter','最近添加':'Recently added','完成日期':'Completion date','清空筛选':'Clear filters','全选当前筛选结果':'Select all filtered results','选择批量操作':'Choose a bulk action','批量操作':'Bulk action','批量操作值':'Bulk value','修改状态':'Change status','修改类型':'Change type','添加标签':'Add tags','移除标签':'Remove tags','加入收藏册':'Add to decks','移出收藏册':'Remove from decks','应用':'Apply','详情':'Details','共 0 条资源':'0 resources','没有符合当前筛选的资源。':'No resources match the current filters.','还没有资源。先保存一条，之后再慢慢整理。':'No resources yet. Save one now and organize it later.',
     '语言和类型独立管理；旧分组仅保留为迁移资料。':'Languages and types are managed independently; legacy groups are retained only for migration.','Type 表示内容形式，不再依赖资源分组。':'A type describes content format and no longer depends on a group.','标签可跨类型描述主题、兴趣、用途与来源。':'Tags describe topics, interests, purposes, and sources across types.','新类型':'New type','新标签':'New tag','搜索标签…':'Search tags…','按名称':'By name','使用最多':'Most used','使用最少':'Least used','合并':'Merge','使用中':'in use','未使用':'unused','主动整理一组资源；删除收藏册不会删除资源。':'Curate a set of resources; deleting a deck never deletes its resources.','收藏册名称':'Deck name','类型名称':'Type name','标签名称':'Tag name','语言名称':'Language name','说明（可选）':'Description (optional)','创建':'Create','关闭收藏册管理':'Close deck manager','删除收藏册':'Delete deck','删除标签':'Delete tag','删除类型':'Delete type','暂无资源':'No resources','暂无结果':'No results','暂无待处理':'No pending items','暂无已完成':'No completed items','暂无收藏册':'No decks'
   };
-  const reverseInterfaceTranslations = Object.fromEntries(Object.entries(interfaceTranslations).map(([zh, en]) => [en, zh]));
   let translatingInterface = false;
   function translateInterfaceValue(value) {
     const leading = value.match(/^\s*/)?.[0] || '', trailing = value.match(/\s*$/)?.[0] || '';
     const core = value.trim();
     if (!core) return value;
-    const translated = state.displayLanguage === 'en' ? interfaceTranslations[core] : reverseInterfaceTranslations[core];
+    const translated = Object.hasOwn(englishInterface, core) ? englishInterface[core] :
+      Object.hasOwn(interfaceTranslations, core) ? interfaceTranslations[core] : null;
     if (translated) return leading + translated + trailing;
-    if (state.displayLanguage === 'en') {
-      let match = core.match(/^共 (\d+) 张词卡。点击词卡查看原句、释义和复习状态。$/);
-      if (match) return `${leading}${match[1]} flashcards. Click a card to view its sentence, meaning and review status.${trailing}`;
-      match = core.match(/^开始复习 · (\d+)$/); if (match) return `${leading}Start review · ${match[1]}${trailing}`;
-      match = core.match(/^更改 (.+) 的图标$/); if (match) return `${leading}Change icon for ${match[1]}${trailing}`;
+    let match = core.match(/^共 (\d+) 张词卡。点击词卡查看原句、释义和复习状态。$/);
+    if (match) return `${leading}${match[1]} flashcards. Open a card to see its details.${trailing}`;
+    match = core.match(/^开始复习 · (\d+)$/);
+    if (match) return `${leading}Start review · ${match[1]}${trailing}`;
+    match = core.match(/^更改 (.+) 的图标$/);
+    if (match) return `${leading}Change icon for ${match[1]}${trailing}`;
+    match = core.match(/^(查看|编辑|合并|移除)(类型|标签|语言|收藏册)“(.+)”$/);
+    if (match) {
+      const action = { 查看: 'View', 编辑: 'Edit', 合并: 'Merge', 移除: 'Remove' }[match[1]];
+      const kind = { 类型: 'type', 标签: 'tag', 语言: 'language', 收藏册: 'deck' }[match[2]];
+      return `${leading}${action} ${kind} “${match[3]}”${trailing}`;
     }
     return value;
   }
   function shouldSkipInterfaceNode(node) {
-    return node.parentElement?.closest('[data-archive-user-content],[data-resource-user-content],#editor,.chat-bubble,.archive-transcript,.review-list-front,.study-card-term,.title-input,#displayLanguage,.product-switch,#resourceDetailName,.resource-detail-description,.resource-detail-meta dd');
+    return node.parentElement?.closest('[data-user-content],[data-archive-user-content],[data-resource-user-content],#editorMount,.chat-bubble,.archive-transcript,.review-list-front,.study-card-term,.title-input,.product-switch,#resourceDetailName,.resource-detail-description,.resource-detail-meta dd');
+  }
+  function englishErrorMessage(message, fallback) {
+    const translated = translateInterfaceValue(String(message || '').trim());
+    return translated && !/\p{Script=Han}/u.test(translated) ? translated : fallback;
   }
   function applyInterfaceLanguage(root = document.body) {
-    if (translatingInterface) return;
+    if (translatingInterface || ![Node.ELEMENT_NODE, Node.TEXT_NODE].includes(root.nodeType)) return;
     translatingInterface = true;
     const translateElement = element => {
       if (!(element instanceof Element) || shouldSkipInterfaceNode({ parentElement: element })) return;
-      ['placeholder','title','aria-label'].forEach(attribute => {
+      ['placeholder','title','aria-label','data-placeholder'].forEach(attribute => {
+        if (attribute === 'aria-label' && element.matches('.archive-file-row')) return;
         if (element.hasAttribute(attribute)) {
           const current = element.getAttribute(attribute), translated = translateInterfaceValue(current);
           if (translated !== current) element.setAttribute(attribute, translated);
@@ -297,25 +338,50 @@ if (!FEATURES.conversation) {
         else if (node.nodeType === Node.ELEMENT_NODE) translateElement(node);
       }
     }
-    $('#displayLanguage').value = state.displayLanguage;
-    document.documentElement.lang = state.displayLanguage === 'en' ? 'en' : 'zh-CN';
     translatingInterface = false;
   }
+  const noteFont = $('#noteFont');
+  const noteFontKey = 'coachpage-note-font';
+
+  function applyNoteFont(value) {
+    noteFont.value = value;
+    if (!noteFont.value) noteFont.value = 'hand';
+    document.body.dataset.noteFont = noteFont.value;
+  }
+
+  try {
+    applyNoteFont(localStorage.getItem(noteFontKey));
+  } catch {
+    applyNoteFont('hand');
+  }
+  noteFont.onchange = () => {
+    const previous = document.body.dataset.noteFont;
+    const value = noteFont.value;
+    try {
+      localStorage.setItem(noteFontKey, value);
+      applyNoteFont(value);
+      showPreferenceStatus('#noteFontStatus', true);
+    } catch {
+      applyNoteFont(previous);
+      showPreferenceStatus('#noteFontStatus', false);
+    }
+  };
+
   function effectiveSiteFontScale() {
-    return state.siteFontScale == null ? 1 : state.siteFontScale;
+    return state.siteFontScale ?? DEFAULT_SITE_FONT_SCALE;
   }
   function applySiteFontScale() {
     const scale = effectiveSiteFontScale(), percent = Math.round(scale * 100);
     document.body.style.zoom = String(scale);
-    $('#siteFontScale').value = percent;
+    siteFontScaleInput.value = percent;
     $('#siteFontScaleValue').textContent = `${percent}%${state.siteFontScale == null ? (state.displayLanguage === 'en' ? ' · Default' : ' · 默认') : ''}`;
   }
   function setSiteFontScale(percent) {
-    state.siteFontScale = Math.min(1.25, Math.max(.9, Number(percent) / 100));
+    state.siteFontScale = Math.min(maxSiteFontScale, Math.max(minSiteFontScale, Number(percent) / 100));
     save();
     applySiteFontScale();
   }
-  $('#siteFontScale').oninput = event => setSiteFontScale(event.target.value);
+  siteFontScaleInput.oninput = event => setSiteFontScale(event.target.value);
   $('#decreaseSiteFont').onclick = () => setSiteFontScale(Math.round(effectiveSiteFontScale() * 100) - 5);
   $('#increaseSiteFont').onclick = () => setSiteFontScale(Math.round(effectiveSiteFontScale() * 100) + 5);
   $('#resetSiteFont').onclick = () => { state.siteFontScale = null; save(); applySiteFontScale(); };
@@ -332,11 +398,10 @@ if (!FEATURES.conversation) {
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') closeSiteFontControl({ restoreFocus: true });
   });
-  $('#displayLanguage').onchange = event => { state.displayLanguage = event.target.value; save(); applyInterfaceLanguage(); applySiteFontScale(); applyFlashcardPanelState(); };
   new MutationObserver(mutations => {
     if (translatingInterface) return;
-    mutations.forEach(mutation => mutation.type === 'characterData' ? applyInterfaceLanguage(mutation.target) : mutation.addedNodes.forEach(node => applyInterfaceLanguage(node)));
-  }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    mutations.forEach(mutation => mutation.type === 'childList' ? mutation.addedNodes.forEach(node => applyInterfaceLanguage(node)) : applyInterfaceLanguage(mutation.target));
+  }).observe(document.body, { subtree: true, childList: true, characterData: true, attributeFilter: ['placeholder', 'title', 'aria-label', 'data-placeholder'] });
   const reviewDateOf = i => i.next_review || i.nextReview || '';
   // 复习按“自然日”而不是具体时分判断，避免“下次 9/3”却被误判为今日完成。
   const localDayKey = value => {
@@ -362,7 +427,7 @@ if (!FEATURES.conversation) {
   const date = value => new Intl.DateTimeFormat(state.displayLanguage === 'en' ? 'en-US' : 'zh-CN', { month: 'numeric', day: 'numeric' }).format(new Date(value));
   const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const scrollToSection = element => element?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
-  const languageName = language => language === 'ja' ? '日语' : language === 'en' ? '英语' : '荷兰语';
+  const languageName = language => language === 'ja' ? 'Japanese' : language === 'en' ? 'English' : 'Dutch';
   const languageCode = language => language === 'ja' ? 'ja-JP' : language === 'en' ? 'en-US' : 'nl-NL';
   const setInterfaceLanguageTheme = language => {
     document.body.dataset.uiLanguage = ['en', 'nl', 'ja'].includes(language) ? language : 'en';
@@ -377,7 +442,7 @@ if (!FEATURES.conversation) {
   }
 
   function intervalSummary(intervals = state.reviewIntervals) {
-    return intervals.map((days, index) => `第 ${index + 1} 次记住：${days} 天后`).join(' · ');
+    return intervals.map((days, index) => `Round ${index + 1}: ${days} days`).join(' · ');
   }
 
   function youtubeIdFromUrl(rawUrl) {
@@ -500,10 +565,10 @@ if (!FEATURES.conversation) {
       audioHls.on(HlsPlayer.Events.ERROR, (_event, data) => {
         if (!data.fatal) return;
         destroyAudioHls();
-        notify('HLS 音频无法播放。请确认已部署最新 worker.js；如果已经部署，NHK 临时链接可能已过期，请重新复制。');
+        notify('HLS audio could not play. Check the audio service. If the NHK link expired, copy a fresh link.');
       });
     } catch (error) {
-      notify(error.message || 'HLS 音频播放器加载失败。');
+      notify(englishErrorMessage(error.message, 'The HLS audio player could not load.'), 'error');
     }
   }
   function renderAudio(source = '', autoplay = false) {
@@ -550,7 +615,7 @@ if (!FEATURES.conversation) {
       return;
     }
     if (isNhkMediaUrl(url) && !isApiOnline()) {
-      notify('NHK 音频需要通过 Worker 播放。请先在“设置”中连接云端，然后重新嵌入链接。');
+      notify('Connect to the cloud in Settings, then embed the NHK audio link again.');
       return;
     }
     clearLocalAudioUrl(); state.audioUrl = url; save(); renderAudio('', true);
@@ -573,7 +638,7 @@ if (!FEATURES.conversation) {
       if (!response.ok) throw new Error(payload.error || '音频上传失败。');
       clearLocalAudioUrl(); state.audioUrl = payload.url; save(); renderAudio();
     } catch (error) {
-      notify(`${error.message}\n当前仍可临时播放，但不会保存到云端。`);
+      notify(`${englishErrorMessage(error.message, 'Audio upload failed.')} You can still preview this audio locally.`, 'error');
     } finally {
       label.classList.remove('uploading'); label.firstChild.textContent = '上传音频文件';
     }
@@ -764,7 +829,7 @@ if (!FEATURES.conversation) {
         body: JSON.stringify({ text: sentence, speed: state.audioSpeed, language, previous_voice: lastTtsVoice[language] || '' }),
       });
       if (!response.ok) {
-        let message = 'Google Cloud 发音暂时无法播放。';
+        let message = 'Google Cloud speech is temporarily unavailable.';
         try { message = (await response.json()).error || message; } catch {}
         throw new Error(message);
       }
@@ -784,12 +849,12 @@ if (!FEATURES.conversation) {
         activeAudioUrl = null;
         googleAudio = null;
         clearSpeakingState();
-        notify('Google Cloud 发音音频无法播放，请稍后重试。');
+        notify('Google Cloud speech could not play. Try again later.');
       };
       await googleAudio.play();
     } catch (error) {
       clearSpeakingState();
-      notify(error.message || 'Google Cloud 发音暂时无法播放，请稍后重试。');
+      notify(englishErrorMessage(error.message, 'Google Cloud speech is temporarily unavailable. Try again later.'), 'error');
     }
   }
 
@@ -814,51 +879,90 @@ if (!FEATURES.conversation) {
   }
 
   function combinedSyncStatus() {
-    const statuses = [engine, collectionsEngine, collectionsRecoveryEngine].filter(Boolean).map(instance => instance.status());
-    if (!statuses.length) return null;
+    const modules = [['Notebook', engine], ['Collections', collectionsEngine], ['Collections recovery', collectionsRecoveryEngine]]
+      .filter(([, client]) => client).map(([name, client]) => ({ name, ...client.status() }));
+    if (!modules.length) return null;
+    const active = modules.filter(module => module.name !== 'Collections recovery' || module.pending || module.conflicts || module.epochChanged);
     return {
-      pending: statuses.reduce((sum, status) => sum + (status.pending || 0), 0),
-      conflicts: statuses.reduce((sum, status) => sum + (status.conflicts || 0), 0),
-      candidates: statuses.reduce((sum, status) => sum + (status.candidates || 0), 0),
-      ready: statuses.every(status => status.ready),
-      error: statuses.map(status => status.error).filter(Boolean).join(' · '),
-      epochChanged: statuses.some(status => status.epochChanged),
+      modules, pending: active.reduce((sum, status) => sum + status.pending, 0),
+      conflicts: active.reduce((sum, status) => sum + status.conflicts, 0),
+      candidates: modules.reduce((sum, status) => sum + status.candidates, 0),
+      ready: active.every(status => status.ready),
+      error: active.map(status => status.error).filter(Boolean).join(' · '),
+      blockers: active.filter(status => status.blocker),
+      epochChanged: active.some(status => status.epochChanged),
+      lastSuccessfulAt: active.every(status => status.lastSuccessfulAt) ? Math.min(...active.map(status => status.lastSuccessfulAt)) : 0,
     };
   }
 
+  function syncState(status = combinedSyncStatus()) {
+    if (localSaveFailed) return 'failed';
+    if (!status) return 'loading';
+    if (!isApiOnline()) return syncFailure ? 'sync-failed' : 'not-connected';
+    if (navigator.onLine === false) return 'offline';
+    if (syncBusy || syncRequests.size) return 'syncing';
+    if (status.conflicts || status.blockers.length || status.epochChanged) return 'recovery';
+    if (syncFailure || status.error) return 'sync-failed';
+    if (status.pending || status.conflicts) return 'saved';
+    return status.ready && status.lastSuccessfulAt ? 'synced' : syncInitialized ? 'sync-failed' : 'loading';
+  }
+
+  const syncLabels = {
+    failed: ['circle-alert', 'Save failed'], 'sync-failed': ['circle-alert', 'Sync failed'], syncing: ['loader-circle', 'Syncing…'],
+    synced: ['check', 'Synced'], saved: ['cloud', 'Saved locally'], loading: ['cloud', 'Loading'],
+    recovery: ['circle-alert', 'Sync needs review'],
+    offline: ['cloud', 'Offline'], 'not-connected': ['cloud', 'Not connected'],
+  };
+
   function syncSummary(status = combinedSyncStatus()) {
-    if (!status) return '正在读取本机内容';
-    const parts = ['本机已保存'];
-    const confirmations = (status.conflicts || 0) + (status.candidates || 0);
-    if (status.error || syncFailure) parts.push('同步未完成，内容已保留');
-    else if (status.epochChanged) parts.push('同步已暂停');
-    else if (syncBusy) parts.push('正在同步');
-    else if (status.pending) parts.push('等待同步');
-    else if (!isApiOnline()) parts.push('未连接云端');
-    else if (!status.ready) parts.push('等待同步');
-    else if (!confirmations) parts.push('已同步');
-    if (confirmations) parts.push(`有${confirmations}项需要确认`);
-    return parts.join(' · ');
+    const state = syncState(status);
+    if (state === 'failed') return 'The latest local save failed. Keep this tab open and download a backup if needed.';
+    if (state === 'sync-failed') return 'Sync failed. Your queued changes are kept locally.';
+    return syncLabels[state][1];
   }
 
   function updateSyncIndicator() {
     const status = combinedSyncStatus();
-    const style = status?.error || syncFailure || status?.epochChanged ? 'error' : syncBusy ? 'syncing'
-      : status?.pending || status?.conflicts || status?.candidates ? 'pending' : status?.ready && isApiOnline() ? 'online' : 'offline';
-    const el = $('#syncStatus');
-    el.className = 'sync-indicator ' + style;
-    el.setAttribute('aria-busy', String(syncBusy));
-    el.innerHTML = `<span class="sync-dot ${style}"></span> ${esc(syncSummary(status))}`;
-    el.title = '查看同步状态和需要确认的内容';
-    $('#syncPanelStatus').textContent = syncSummary(status);
+    const state = syncState(status);
+    const [icon, label] = syncLabels[state];
+    const indicator = $('#syncStatus');
+    if (indicator.dataset.syncState !== state) {
+      indicator.dataset.syncState = state;
+      $('#syncStatusIcon').innerHTML = toolbarIcon(icon);
+    }
+    const statusLabel = $('#syncStatusLabel');
+    if (statusLabel.textContent !== label) statusLabel.textContent = label;
+    const summary = syncSummary(status);
+    $('#syncPanelStatus').textContent = summary;
+    $('#syncPopoverSummary').textContent = summary;
+    const detail = $('#syncPopoverDetail');
+    detail.textContent = status ? [
+      `Last successful sync: ${status.lastSuccessfulAt ? new Date(status.lastSuccessfulAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : 'Not yet confirmed'}`,
+      `Pending changes: ${status.pending}`,
+      ...status.modules.map(module => `${module.name}: ${module.error && isApiOnline() ? 'Sync failed' : module.pending ? `${module.pending} queued` : module.lastSuccessfulAt ? 'Confirmed' : 'Awaiting confirmation'}`),
+      status.candidates || status.conflicts ? `Items to review: ${status.candidates + status.conflicts}` : '',
+
+    ].filter(Boolean).join('\n') : '';
+    detail.hidden = !detail.textContent;
+    $('#syncReviewRecovery').hidden = !status || !(status.candidates || status.conflicts || status.blockers.length || status.epochChanged);
+    $('#syncTechnicalStatus').textContent = status ? [
+      ...status.modules.map(module => `${module.name} last confirmed: ${module.lastSuccessfulAt ? new Date(module.lastSuccessfulAt).toLocaleString() : 'Never'}`),
+      ...status.blockers.map(module => `${module.name} blocked: ${module.blocker}`),
+      status.error ? englishErrorMessage(status.error, 'Cloud synchronization could not finish.') : syncFailure,
+    ].filter(Boolean).join('\n') : '';
+
     $('#syncEpochWarning').hidden = !status?.epochChanged;
+    for (const selector of ['#syncPanelFlush', '#syncPopoverRetry']) $(selector).disabled = syncBusy;
+    updateConnectionStatus(status);
   }
 
   async function syncTransport(scope, path, operation) {
     if (!isApiOnline() || normalizeScope(apiConfig.baseUrl) !== scope || activeScope !== scope) {
-      throw Object.assign(new Error('网络同步已停用，队列保留在本机。'), { status: 0, payload: null });
+      throw Object.assign(new Error('Network sync is disabled. The queue is still saved locally.'), { status: 0, payload: null });
     }
     const controller = new AbortController(), generation = networkGeneration;
+    const started = performance.now(), before = combinedSyncStatus()?.pending ?? 0;
+    let httpStatus = 0, failed = false;
     syncRequests.add(controller);
     const timer = setTimeout(() => controller.abort(), 20000);
     try {
@@ -867,21 +971,31 @@ if (!FEATURES.conversation) {
         redirect: 'manual', cache: 'no-store', signal: controller.signal,
         ...(operation === undefined ? {} : { body: JSON.stringify(operation) })
       });
+      httpStatus = response.status;
       const contentType = response.headers.get('content-type') || '';
       if (response.redirected || response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400) ||
           !/\bapplication\/(?:[\w.-]+\+)?json\b/i.test(contentType)) {
-        throw Object.assign(new Error('同步接口返回登录页、重定向或非 JSON；请重新连接，队列已保留。'), { status: response.status, payload: null });
+        throw Object.assign(new Error('Sync returned a sign-in page, redirect, or non-JSON response. Reconnect to sync the saved queue.'), { status: response.status, payload: null });
       }
       let payload;
       try { payload = await response.json(); }
-      catch { throw Object.assign(new Error('同步响应不是有效 JSON，队列已保留。'), { status: response.status, payload: null }); }
-      if (generation !== networkGeneration || activeScope !== scope) throw Object.assign(new Error('连接已切换，队列保留。'), { status: 0, payload });
-      if (!response.ok) throw Object.assign(new Error(payload?.error || `同步失败（HTTP ${response.status}）`), { status: response.status, payload });
+      catch { throw Object.assign(new Error('Sync returned invalid JSON. The queue is still saved.'), { status: response.status, payload: null }); }
+      if (generation !== networkGeneration || activeScope !== scope) throw Object.assign(new Error('The connection changed. The queue is still saved.'), { status: 0, payload });
+      if (!response.ok) throw Object.assign(new Error(payload?.error || `Sync failed (HTTP ${response.status})`), { status: response.status, payload });
       return payload;
     } catch (error) {
+      failed = true;
       if (error.status === undefined) Object.assign(error, { status: 0, payload: null });
       throw error;
-    } finally { clearTimeout(timer); syncRequests.delete(controller); }
+    } finally {
+      clearTimeout(timer);
+      syncRequests.delete(controller);
+      if (import.meta.env.DEV) console.debug('[raven.sync.request]', {
+        taskId: syncRunId, module: path.includes('/collections/') ? 'collections' : 'notebook',
+        method: operation === undefined ? 'GET' : 'POST', httpStatus, pendingBefore: before,
+        durationMs: Math.round(performance.now() - started), reason: failed ? (httpStatus ? 'response' : 'network') : null,
+      });
+    }
   }
 
   function stopSyncNetwork() {
@@ -895,13 +1009,20 @@ if (!FEATURES.conversation) {
     state.items = engine.view('card');
     state.archives = sortArchives(engine.view('document').map(normalizeArchive));
     const resources = resourceEngine();
-    state.resources = resources.view('resource');
+    state.resources = resources.view('resource').map(item => ({
+      ...item,
+      rating: Number.isInteger(item.rating) && item.rating >= 1 && item.rating <= 10 ? item.rating : null,
+      murmurs: Array.isArray(item.murmurs) ? item.murmurs.filter(note =>
+        typeof note?.id === 'string' && typeof note.text === 'string' &&
+        Number.isFinite(Date.parse(note.created_at)) && Number.isFinite(Date.parse(note.updated_at))) : [],
+    }));
     const settings = resources.view('settings').find(item => item.id === 'resources');
     state.resourceLanguages = settings?.languages || [];
     state.resourceGroups = settings?.groups || [];
     state.resourceTypes = settings?.types || [];
     state.resourceTags = settings?.tags || [];
     state.resourceDecks = settings?.decks || [];
+    state.collectionOrder = settings?.manual_order || {};
     updateSyncIndicator();
     clearTimeout(projectionRenderTimer);
     projectionRenderTimer = setTimeout(() => {
@@ -946,13 +1067,13 @@ if (!FEATURES.conversation) {
     applySyncProjection();
     renderSaveStatus(state.localSavedAt ? 'saved' : 'idle');
     // 写入后安排同步；save、投影和渲染仍不触发网络。
-    scheduleSyncFlush(instance);
+    scheduleSyncFlush();
     return true;
   }
 
   function syncActionError(error) {
     const message = String(error?.message || '');
-    if (/删除|缺失|不存在/.test(message)) return '内容已变化，请重新确认。当前输入已保留。';
+    if (/删除|缺失|不存在/.test(message)) return 'The content changed. Review it again. Your input is still here.';
     if (/类型|语言|引用|分组|配置|reference/i.test(message)) return '类型或语言暂不可用，请先检查资源设置。当前输入已保留。';
     if (/epoch|世代|暂停/.test(message)) return '同步已暂停，请先保留备份。当前输入已保留。';
     return '操作未完成，请稍后重试。当前输入已保留。';
@@ -965,63 +1086,85 @@ if (!FEATURES.conversation) {
     catch { return false; }
   }
 
-  function scheduleSyncFlush(instance = engine) {
+  function scheduleSyncFlush() {
     clearTimeout(flushTimer);
     flushTimer = setTimeout(() => {
-      if (![engine, collectionsEngine, collectionsRecoveryEngine].includes(instance) || !instance?.status().pending) return;
+      if (!combinedSyncStatus()?.pending) return;
       if (syncBusy) { flushAfterSync = true; return; }
       if (canAutoSync()) void pushAllToCloud();
     }, 150);
   }
 
-  function refreshSyncWhenAvailable() {
-    if (canAutoSync() && Date.now() - lastSyncAttempt >= 30000) void pushAllToCloud();
+  function refreshSyncWhenAvailable(event) {
+    updateSyncIndicator();
+    const resumed = event?.type === 'online' || (event?.type === 'pageshow' && event.persisted);
+    if (canAutoSync() && (resumed || Date.now() - lastSyncAttempt >= (combinedSyncStatus()?.pending ? 1000 : 30000))) {
+      void pushAllToCloud({ trigger: event?.type || 'startup' });
+    }
   }
   window.addEventListener('online', refreshSyncWhenAvailable);
+  window.addEventListener('offline', refreshSyncWhenAvailable);
+  window.addEventListener('pageshow', refreshSyncWhenAvailable);
   document.addEventListener('visibilitychange', refreshSyncWhenAvailable);
+  $('#syncPopoverRetry').onclick = () => pushAllToCloud({ announce: true });
 
   async function pushCardToCloud(card) {
     if (!editableSyncRecord('card', card.id, card)) return false;
     return commitSync(instance => instance.put('card', String(card.id), card));
   }
 
-  async function pushAllToCloud({ announce = false } = {}) {
-    if (!syncInitialized || !engine || syncBusy) return false;
-    if (!isApiOnline()) {
+  function pushAllToCloud({ announce = false, trigger = announce ? 'manual' : 'outbox' } = {}) {
+    if (syncFlight) return syncFlight;
+    if (!syncInitialized || !engine || !isApiOnline() || navigator.onLine === false) {
       updateSyncIndicator();
-      if (announce) notify('尚未连接云端，本机内容已保留。');
-      return false;
+      if (announce) notify(syncSummary());
+      return Promise.resolve(false);
     }
-    const instances = [engine, collectionsEngine, collectionsRecoveryEngine].filter(Boolean);
+    const generation = networkGeneration, notebook = engine;
+    const taskId = ++syncRunId;
+    const pendingBefore = combinedSyncStatus()?.pending ?? 0, stateBefore = syncState();
+    const started = performance.now();
     syncBusy = true;
     lastSyncAttempt = Date.now();
-    updateSyncIndicator();
-    try {
-      const statuses = [];
-      for (const instance of instances) statuses.push(await instance.sync());
-      if (instances[0] !== engine || activeScope !== initialScope) return false;
-      syncFailure = '';
-      const status = combinedSyncStatus();
-      const success = isApiOnline() && status?.ready && !status.error && !status.pending && !status.conflicts && !status.candidates && !status.epochChanged;
-      syncBusy = false;
-      if (announce) notify(syncSummary(status), success ? 'success' : 'info');
-      return success;
-    } catch (error) {
-      syncFailure = '同步未完成';
-      if (announce) notify('同步未完成，本机内容已保留，请稍后重试。', 'error');
-      return false;
-    } finally {
-      if (instances[0] === engine) {
-        syncBusy = false;
-        applySyncProjection();
-        const status = combinedSyncStatus();
-        if (flushAfterSync && !syncFailure && !status.error && !status.epochChanged && !status.conflicts) {
-          const pendingInstance = instances.find(candidate => candidate.status().pending);
-          if (pendingInstance) scheduleSyncFlush(pendingInstance);
+    syncFlight = Promise.resolve().then(async () => {
+      try {
+        await notebook.sync();
+        if (generation !== networkGeneration) return false;
+        syncFailure = '';
+        const collection = collectionsEngine || collectionsRecoveryEngine || collectionsProbe;
+        if (collection) {
+          const result = await collection.sync();
+          if (generation !== networkGeneration) return false;
+          if (result.ready && !result.error && result.collectionsSchema >= 1 && result.remoteMode === 'active' &&
+              !notebook.status().pending && !notebook.status().conflicts && !notebook.status().epochChanged) {
+            collectionsEngine = collection;
+            collectionsRecoveryEngine = null;
+          } else if (collection === collectionsProbe && result.error && activeScope === defaultApiBaseUrl) {
+            syncFailure = 'Could not confirm the Collections connection.';
+          }
         }
+      } catch {
+        if (generation === networkGeneration) syncFailure = 'Cloud synchronization could not finish.';
+      } finally {
+        syncBusy = false;
+        syncFlight = null;
+        if (notebook === engine && generation === networkGeneration) applySyncProjection();
+        else updateSyncIndicator();
+        const status = combinedSyncStatus();
+        if (flushAfterSync && !syncFailure && !status?.error && !status?.epochChanged && !status?.conflicts) scheduleSyncFlush();
         flushAfterSync = false;
+        if (import.meta.env.DEV) console.debug('[raven.sync.run]', {
+          taskId, trigger, pendingBefore, pendingAfter: status?.pending ?? 0, stateBefore,
+          stateAfter: syncState(status), durationMs: Math.round(performance.now() - started),
+        });
       }
-    }
+      if (generation !== networkGeneration) return false;
+      const success = syncState() === 'synced';
+      if (announce) notify(syncSummary(), success ? 'success' : 'info');
+      return success;
+    });
+    updateSyncIndicator();
+    return syncFlight;
   }
 
   async function deleteFromCloud(id) {
@@ -1059,7 +1202,7 @@ if (!FEATURES.conversation) {
     return {
       id: state.documentId,
       document_date: documentDate,
-      title: $('#docTitle').value.trim() || '未命名文本',
+      title: $('#docTitle').value.trim() || DEFAULT_DOCUMENT_TITLE,
       html: editorHTML(),
       video_url: state.videoUrl || '',
       audio_url: state.audioUrl || '',
@@ -1117,9 +1260,15 @@ if (!FEATURES.conversation) {
       localStorage.setItem(key, JSON.stringify(state));
       if (++saveCounter % 20 === 0) snapshotBackup('auto');
       renderSaveStatus('saved');
+      if (localSaveFailed) {
+        localSaveFailed = false;
+        updateSyncIndicator();
+      }
       return true;
     } catch (error) {
       renderSaveStatus('error');
+      localSaveFailed = true;
+      updateSyncIndicator();
       notify('本地空间不足，内容未保存。请先导出备份后清理浏览器数据。', 'error');
       return false;
     }
@@ -1127,12 +1276,17 @@ if (!FEATURES.conversation) {
 
   function setSaveModeUI() {
     const editingHistory = !!state.editingArchiveId;
-    $('#saveAsNewBtn').hidden = false;
-    $('#updateHistoryBtn').hidden = !editingHistory;
-    $('#saveAsNewBtn').textContent = editingHistory ? '保存到新文本' : '保存全文';
+    const inEditor = document.body.dataset.activeView === 'editor';
+    const editing = inEditor && state.editorMode !== 'read' && !editor.classList.contains('is-blank');
+    $('#saveAsNewBtn').hidden = !editing || editingHistory;
+    $('#updateHistoryBtn').hidden = !editing || !editingHistory;
+    $('#editorDocumentMore').hidden = !inEditor || editor.classList.contains('is-blank');
+    $('#saveEditorCopy').hidden = !editing || !editingHistory;
+    $('#docTitle').lang = contentLanguage($('#docTitle').value, state.currentLanguage);
   }
 
   function applyFlashcardPanelState() {
+    if (!FEATURES.dailyReview) return;
     const collapsed = state.flashcardsCollapsed === true;
     const panel = $('#flashcardPanel');
     const collapseButton = $('#collapseFlashcards');
@@ -1190,7 +1344,7 @@ if (!FEATURES.conversation) {
     state.documentDate = new Date().toISOString().slice(0, 10);
     state.videoUrl = '';
     clearLocalAudioUrl(); state.audioUrl = '';
-    $('#docTitle').value = defaultDocumentTitle(state.currentLanguage);
+    $('#docTitle').value = DEFAULT_DOCUMENT_TITLE;
     $('#documentDate').value = state.documentDate;
     setEditorEditable(true);
     editor.classList.remove('is-blank');
@@ -1210,52 +1364,46 @@ if (!FEATURES.conversation) {
 
   function render() {
     const items = activeCards();
-    const dues = items.filter(due);
-    const mastered = items.filter(i => i.level >= 4).length;
-
-    $('#annotationCount').textContent = cardsForLanguage(state.currentLanguage).length;
     $('#allNum').textContent = items.length;
     $('#cardListCount').textContent = state.items.length;
-    $('#dueCount').textContent = state.reviewMode === 'mixed' ? state.items.filter(due).length : dues.length;
     $('#archiveCount').textContent = state.archives.length;
 
-    $('#progressBar').style.width = state.items.length
-      ? (mastered / state.items.length * 100) + '%'
-      : '0%';
-    $('#progressText').textContent = state.items.length
-      ? `已掌握 ${mastered} / ${state.items.length} 条`
-      : '还没有已掌握的卡片';
-
-    const reviewDues = state.reviewMode === 'mixed' ? state.items.filter(due) : dues;
-    const overdueCount = reviewDues.filter(item => overdueDays(item) > 0).length;
-    $('#reviewTitle').textContent = reviewDues.length
-      ? `今天有 ${reviewDues.length} 条待复习${overdueCount ? `，其中 ${overdueCount} 条逾期` : ''}`
-      : '今日无需复习';
-    $('#reviewHint').textContent = reviewDues.length
-      ? (state.reviewMode === 'mixed' ? '英语、荷兰语与日语卡片将一起复习。' : `本次只复习${languageName(state.cardLanguage)}卡片。`)
-      : '按你的复习间隔安排下一次巩固。';
-    $('#startReview').disabled = !reviewDues.length;
-    $('#startReview').textContent = reviewDues.length ? `开始复习 · ${reviewDues.length}` : '今日已完成';
+    if (FEATURES.dailyReview) {
+      const mastered = items.filter(i => i.level >= 4).length;
+      const reviewDues = dueCardsForSession();
+      const overdueCount = reviewDues.filter(item => overdueDays(item) > 0).length;
+      $('#dueCount').textContent = reviewDues.length;
+      $('#progressBar').style.width = state.items.length ? (mastered / state.items.length * 100) + '%' : '0%';
+      $('#progressText').textContent = state.items.length ? `Mastered ${mastered} / ${state.items.length}` : '还没有已掌握的卡片';
+      $('#reviewTitle').textContent = reviewDues.length
+        ? `${reviewDues.length} due today${overdueCount ? ` · ${overdueCount} overdue` : ''}`
+        : '今日无需复习';
+      $('#reviewHint').textContent = reviewDues.length
+        ? (state.reviewMode === 'mixed' ? 'Reviewing English, Dutch, and Japanese flashcards together.' : `Reviewing ${languageName(state.cardLanguage)} flashcards.`)
+        : '按你的复习间隔安排下一次巩固。';
+      $('#startReview').disabled = !reviewDues.length;
+      $('#startReview').textContent = reviewDues.length ? `开始复习 · ${reviewDues.length}` : '今日已完成';
+    }
 
     $('#collectionList').innerHTML = items.length
       ? items.map(i => `
         <div class="item">
-          <button class="remove" data-id="${esc(i.id)}" title="删除" aria-label="删除词卡“${esc(i.text)}”">×</button>
-          <div class="term">${esc(i.text)} <span class="small">${languageName(i.language || 'nl')}</span></div>
-          <div class="sentence">${esc(i.sentence || '未保存原句')}</div>
+          <button class="remove" data-id="${esc(i.id)}" title="删除" aria-label="Delete flashcard “${esc(i.text)}”">×</button>
+          <div class="term"><span data-user-content>${esc(i.text)}</span> <span class="small">${languageName(i.language || 'nl')}</span></div>
+          <div class="sentence" data-user-content>${esc(i.sentence || 'No original sentence saved')}</div>
           <button class="speak-sentence" data-speak="${i.id}" type="button" title="朗读保存的完整句子">朗读原句</button>
-          <div class="translation">${esc(i.meaning || '未添加释义')}</div>
-          <div class="review-date">${overdueDays(i) ? `逾期 ${overdueDays(i)} 天` : due(i) ? '今日待复习' : '下次 ' + date(reviewDateOf(i))}</div>
+          <div class="translation" data-user-content>${esc(i.meaning || 'No definition added')}</div>
+          ${FEATURES.dailyReview ? `<div class="review-date">${overdueDays(i) ? `${overdueDays(i)} days overdue` : due(i) ? '今日待复习' : 'Next ' + date(reviewDateOf(i))}</div>` : ''}
         </div>
       `).join('')
       : '<div class="empty">还没有词卡<br>从正文中选取内容即可添加</div>';
   }
 
   // ── 全文归档与历史查看 ────────────────────────────
-  function formatArchiveDate(value) {
-    if (!value) return '未设置日期';
+  function formatArchiveDate(value, month = 'long') {
+    if (!value) return 'No date set';
     const parsed = new Date(String(value).slice(0, 10) + 'T00:00:00');
-    return Number.isNaN(parsed.getTime()) ? '未设置日期' : new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' }).format(parsed);
+    return Number.isNaN(parsed.getTime()) ? 'No date set' : new Intl.DateTimeFormat('en-GB', { year: 'numeric', month, day: 'numeric' }).format(parsed);
   }
 
   function normalizeArchive(record) {
@@ -1274,6 +1422,12 @@ if (!FEATURES.conversation) {
       for (const [property, value] of style) if (value && !/url\s*\(|var\s*\(/i.test(value)) node.style.setProperty(property, value);
     }
     return { ...record, html: template.innerHTML, annotations: Array.isArray(record.annotations) ? record.annotations : [] };
+  }
+
+  function contentLanguage(text, language = 'en') {
+    if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) || language === 'ja') return 'ja';
+    if (/\p{Script=Han}/u.test(text) || language === 'zh') return 'zh-Hans';
+    return language || 'en';
   }
 
   function sortArchives(archives) {
@@ -1394,9 +1548,27 @@ if (!FEATURES.conversation) {
   }
 
   function contextReadingHtml(documentRecord, annotations) {
-    const passages = splitArchiveIntoPassages(documentRecord.html);
-    if (!passages.length) return '<div class="empty">这篇全文没有可阅读的正文。</div>';
-    return `<div class="context-reading-intro"><strong>${passages.length} 个阅读段落</strong><span>按完整句子切分；点击标记词语即可更新状态。</span></div><div class="context-passages">${passages.map((passage, index) => `<section class="context-passage"><span class="context-passage-number">${index + 1}</span><p>${contextPassageHtml(passage, annotations)}</p></section>`).join('')}</div>`;
+    const source = document.createElement('div');
+    source.innerHTML = documentRecord.html || '';
+    const headings = [...source.querySelectorAll('h1,h2,h3,h4,h5,h6')];
+    let passageCount = 0;
+    const sections = [null, ...headings].map((heading, index) => {
+      const range = document.createRange();
+      if (heading) range.setStartAfter(heading);
+      else range.setStart(source, 0);
+      if (headings[index]) range.setEndBefore(headings[index]);
+      else range.setEnd(source, source.childNodes.length);
+      const fragment = document.createElement('div');
+      fragment.append(range.cloneContents());
+      const title = heading?.textContent.trim();
+      const marker = title ? `<${heading.localName}>${esc(title)}</${heading.localName}>` : '';
+      return marker + splitArchiveIntoPassages(fragment.innerHTML).map(passage =>
+        `<section class="context-passage"><span class="context-passage-number">${++passageCount}</span><p>${contextPassageHtml(passage, annotations)}</p></section>`
+      ).join('');
+    }).join('');
+    if (!sections) return '<div class="empty">This document has no readable text.</div>';
+    const hint = FEATURES.dailyReview ? 'Select a marked word to view its definition and update review progress.' : 'Select a marked word to view its definition.';
+    return `<div class="context-reading-intro"><strong>${passageCount} reading passages</strong><span>${hint}</span></div><div class="context-passages">${sections}</div>`;
   }
 
   function showArchiveCardEditor(annotation, anchor, documentRecord) {
@@ -1405,7 +1577,11 @@ if (!FEATURES.conversation) {
     if (existing) existing.remove();
     const panel = document.createElement('section');
     panel.className = 'archive-card-editor';
-    panel.innerHTML = `<div><strong>${esc(item.text)}</strong><span>${esc(item.meaning || '未添加释义')}</span></div><div class="archive-card-stage">阶段 ${Number(item.level) || 0} · ${due(item) ? '当前待复习' : `下次 ${date(reviewDateOf(item))}`}</div><div class="archive-card-actions"><button type="button" data-reading-rating="forgot">忘记</button><button type="button" data-reading-rating="fuzzy">模糊</button><button type="button" data-reading-rating="mastered">认识</button><button type="button" data-reading-close aria-label="关闭">×</button></div>`;
+    const reviewStage = FEATURES.dailyReview
+      ? `<div class="archive-card-stage">Stage ${Number(item.level) || 0} · ${due(item) ? '当前待复习' : `Next ${date(reviewDateOf(item))}`}</div>` : '';
+    const reviewActions = FEATURES.dailyReview
+      ? '<button type="button" data-reading-rating="forgot">忘记</button><button type="button" data-reading-rating="fuzzy">模糊</button><button type="button" data-reading-rating="mastered">认识</button>' : '';
+    panel.innerHTML = `<div><strong data-user-content>${esc(item.text)}</strong><span lang="${contentLanguage(item.meaning || '')}" data-user-content>${esc(item.meaning || 'No definition added')}</span></div>${reviewStage}<div class="archive-card-actions">${reviewActions}<button type="button" data-reading-close aria-label="Close">${toolbarIcon('x')}</button></div>`;
     const host = anchor.closest('.context-passage') || anchor.closest('.archive-transcript');
     host.insertAdjacentElement('afterend', panel);
     panel.querySelector('[data-reading-close]').onclick = () => panel.remove();
@@ -1419,58 +1595,98 @@ if (!FEATURES.conversation) {
     });
   }
 
-  function renderArchiveReader(document) {
+  function renderArchiveReader(document, reading = $('#archiveReader').dataset.reading === 'true') {
     const target = $('#archiveReader');
     unobserveFloatingMedia(archiveFloatingAnchor);
     archiveFloatingAnchor = null;
     releaseArchiveVideoFloating();
     if (!document) {
-      target.innerHTML = '<div class="empty">选择一个日期查看已保存的正文。</div>';
+      target.innerHTML = '<div class="empty">Select a date to view the saved document.</div>';
       return;
     }
     const annotations = Array.isArray(document.annotations) ? document.annotations : [];
     const videoId = youtubeIdFromUrl(document.video_url || '');
-    const video = videoId ? `<div class="archive-video-placeholder" data-archive-video-placeholder></div><div class="archive-video" data-archive-video><div class="archive-video-head"><span>历史视频浮窗</span><div class="archive-video-tools"><button type="button" data-archive-video-restore>恢复</button><button type="button" data-archive-video-close>关闭</button></div></div><div class="video-frame"><iframe title="已保存的 YouTube 视频" src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?rel=0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe></div><a class="video-link" href="${esc(document.video_url)}" target="_blank" rel="noopener noreferrer">在 YouTube 中打开</a></div>` : '';
+    const video = videoId ? `<div class="archive-video-placeholder" data-archive-video-placeholder></div><div class="archive-video" data-archive-video><div class="archive-video-head"><span>Floating document video</span><div class="archive-video-tools"><button type="button" data-archive-video-restore>恢复</button><button type="button" data-archive-video-close>关闭</button></div></div><div class="video-frame"><iframe title="已保存的 YouTube 视频" src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?rel=0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe></div><a class="video-link" href="${esc(document.video_url)}" target="_blank" rel="noopener noreferrer">在 YouTube 中打开</a></div>` : '';
     const audioUrl = document.audio_url || '';
     const audio = isNhkEasyArticleUrl(audioUrl)
       ? `<div class="archive-audio"><strong>NHK 原网页音频</strong><br><button class="btn primary" type="button" data-open-nhk-page="${esc(audioUrl)}">打开 NHK 播放窗口</button></div>`
       : validAudioUrl(audioUrl) ? `<div class="archive-audio"><audio controls preload="metadata" src="${esc(audioUrl)}"></audio><a class="video-link" href="${esc(audioUrl)}" target="_blank" rel="noopener noreferrer">在新窗口打开音频</a></div>` : '';
     const annotationHtml = annotations.length ? annotations.map((item, index) => `
-      <button class="meaning-toggle" type="button" data-meaning-index="${index}" aria-expanded="false"><strong>${esc(item.text)}</strong> · 点击查看释义</button>
-      <div class="meaning-detail"><strong>中文：</strong>${esc(item.meaning || '未添加释义')}<br><strong>原句：</strong>${esc(item.sentence || '未保存原句')}${item.note ? `<br><strong>备注：</strong>${esc(item.note)}` : ''}</div>
-    `).join('') : '<div class="empty">这篇全文没有保存标注。</div>';
+      <button class="meaning-toggle" type="button" data-meaning-index="${index}" aria-expanded="false"><strong data-user-content>${esc(item.text)}</strong> · View definition</button>
+      <div class="meaning-detail"><strong>Chinese:</strong> <span lang="${contentLanguage(item.meaning || '')}" data-user-content>${esc(item.meaning || 'No definition added')}</span><br><strong>Original sentence:</strong> <span lang="${contentLanguage(item.sentence || '', item.language)}" data-user-content>${esc(item.sentence || 'No original sentence saved')}</span>${item.note ? `<br><strong>Note:</strong> <span data-user-content>${esc(item.note)}</span>` : ''}</div>
+    `).join('') : '<div class="empty">No annotations were saved with this document.</div>';
     target.innerHTML = `
       <div class="archive-reader-head">
-        <div>
-          <h2>${esc(document.title || '未命名文本')}</h2>
-          <div class="archive-meta">学习日期：${esc(formatArchiveDate(document.document_date))} · ${annotations.length} 条标注</div>
+        <div class="raven-toolbar document-controls" role="group" aria-label="Document actions">
+          <button class="doc-button doc-ghost document-back" id="backToArchiveList" aria-label="${reading ? 'Back to document' : 'Back to Documents'}" type="button">${toolbarIcon('arrow-left')}${reading ? 'Document' : 'Documents'}</button>
+          <div class="raven-toolbar-actions">
+            <button class="doc-button doc-primary" id="toggleContextReading" type="button"${reading ? ' hidden' : ''}>${toolbarIcon('book-open')}Read</button>
+            <button class="doc-button ${reading ? 'doc-primary' : 'doc-secondary'}" id="editArchiveContent" type="button">${toolbarIcon('pencil')}Edit</button>
+            <button class="doc-button doc-secondary" id="readerOutlineTrigger" type="button" aria-haspopup="dialog" hidden>${toolbarIcon('file-text')}Outline</button>
+            <details class="raven-action-menu">
+              <summary class="doc-button doc-ghost doc-icon-button" aria-label="More document actions" title="More document actions">${toolbarIcon('ellipsis')}</summary>
+              <div class="archive-menu-actions">
+                <button class="doc-button doc-ghost" id="renameReaderDocument" type="button">${toolbarIcon('pencil')}Rename</button>
+                <button class="doc-button doc-ghost" id="showReaderDetails" type="button">${toolbarIcon('info')}Document details</button>
+                <button class="doc-button doc-ghost" id="editReaderProperties" type="button">${toolbarIcon('calendar')}Edit properties</button>
+                <button class="doc-button doc-destructive" id="deleteArchive" type="button">${toolbarIcon('trash')}Delete document</button>
+              </div>
+            </details>
+          </div>
         </div>
-        <div class="archive-reader-actions">
-          <button class="btn" id="backToArchiveList" type="button">← 返回列表</button>
-          <button class="btn" id="toggleContextReading" type="button" aria-pressed="false">情境阅读</button>
-          <button class="btn" id="editArchiveContent" type="button" data-id="${esc(document.id)}">编辑内容</button>
-          <button class="btn danger" id="deleteArchive" type="button" data-id="${esc(document.id)}">删除此全文</button>
+        <h2 class="document-content-title" lang="${contentLanguage(document.title || '', document.language)}" data-archive-user-content>${esc(document.title || 'Untitled document')}</h2>
+        <div class="archive-meta document-content-meta">
+          <span title="Study date">${toolbarIcon('calendar')}${esc(formatArchiveDate(document.document_date))}</span>
+          <span>${esc(languageName(document.language || 'nl'))}</span>
+          ${annotations.length ? `<span>${annotations.length} ${annotations.length === 1 ? 'annotation' : 'annotations'}</span>` : ''}
         </div>
       </div>
       ${video}
       ${audio}
-      <div class="archive-transcript">${document.html || '<p>未保存正文。</p>'}</div>
-      <section class="archive-context-reading" id="archiveContextReading" hidden>${contextReadingHtml(document, annotations)}</section>
+      <div class="archive-transcript"${reading ? ' hidden' : ''}>${document.html || '<p>No text saved.</p>'}</div>
+      <section class="archive-context-reading" id="archiveContextReading"${reading ? '' : ' hidden'}>${reading ? contextReadingHtml(document, annotations) : ''}</section>
       <section class="archive-annotations"><h3>标注释义</h3>${annotationHtml}</section>
     `;
     decorateArchiveHighlights(target, annotations);
-    $('#backToArchiveList').onclick = closeArchiveReader;
-    $('#toggleContextReading').onclick = event => {
+    queueNotebookOutline();
+    target.dataset.reading = String(reading);
+    const switchReader = next => {
       const context = $('#archiveContextReading');
-      const transcript = target.querySelector('.archive-transcript');
-      const opening = context.hidden;
-      context.hidden = !opening;
-      transcript.hidden = opening;
-      event.currentTarget.textContent = opening ? '返回原文' : '情境阅读';
-      event.currentTarget.setAttribute('aria-pressed', String(opening));
+      if (next && !context.hasChildNodes()) {
+        context.innerHTML = contextReadingHtml(document, annotations);
+        context.querySelectorAll('[data-context-card-id]').forEach(button => button.onclick = () => {
+          const annotation = annotations.find(item => String(item.id) === String(button.dataset.contextCardId));
+          if (annotation) showArchiveCardEditor(annotation, button, document);
+        });
+      }
+      target.dataset.reading = String(next);
+      context.hidden = !next;
+      target.querySelector('.archive-transcript').hidden = next;
       target.querySelector('.archive-card-editor')?.remove();
+      const back = $('#backToArchiveList');
+      back.innerHTML = toolbarIcon('arrow-left') + (next ? 'Document' : 'Documents');
+      back.setAttribute('aria-label', next ? 'Back to document' : 'Back to Documents');
+      $('#toggleContextReading').hidden = next;
+      $('#editArchiveContent').classList.toggle('doc-secondary', !next);
+      $('#editArchiveContent').classList.toggle('doc-primary', next);
+      (next ? back : $('#toggleContextReading')).focus({ preventScroll: true });
+      queueNotebookOutline();
     };
+    $('#backToArchiveList').onclick = () => target.dataset.reading === 'true' ? switchReader(false) : closeArchiveReader();
+    $('#readerOutlineTrigger').onclick = openMobileOutline;
+    $('#toggleContextReading').onclick = () => switchReader(true);
     $('#editArchiveContent').onclick = () => openEditorForArchive(document.id);
+    $('#editReaderProperties').onclick = () => openEditorForArchive(document.id, '#documentDate');
+    $('#renameReaderDocument').onclick = event => {
+      event.currentTarget.closest('details').open = false;
+      beginArchiveRename(target.querySelector('.document-content-title'), String(document.id));
+    };
+    $('#showReaderDetails').onclick = event => {
+      event.currentTarget.closest('details').open = false;
+      $('#readerDetailsContent').innerHTML = archiveDetailsMarkup(document, archiveStateLabel(document, archiveSyncStates()), false, false);
+      applyInterfaceLanguage($('#readerDetailsDialog'));
+      $('#readerDetailsDialog').showModal();
+    };
     $('#deleteArchive').onclick = async event => {
       if (await removeArchive(document.id, event.currentTarget)) closeArchiveReader();
     };
@@ -1513,7 +1729,7 @@ if (!FEATURES.conversation) {
     target.querySelectorAll('.archive-transcript [data-item]').forEach(highlight => {
       const item = annotationById.get(String(highlight.dataset.item));
       if (!item) return;
-      const meaning = item.meaning || '未添加释义';
+      const meaning = item.meaning || 'No definition added';
       const details = item.note ? `${meaning} · ${item.note}` : meaning;
       highlight.classList.add('archive-highlight');
       highlight.tabIndex = 0;
@@ -1561,18 +1777,18 @@ if (!FEATURES.conversation) {
   }
 
   function archiveStateLabel(record, sync) {
-    if (record._syncCandidate) return '需要确认 · 前往设置选择';
+    if (record._syncCandidate) return 'Needs confirmation';
     const info = record._archiveTrash || sync.states.get(String(record.id)) || {};
     const labels = [];
-    if (info.conflict) labels.push('需要确认 · 请先选择要保留的版本');
-    if (info.paused || sync.epochChanged) labels.push('同步已暂停 · 请先查看同步提示');
-    if (info.pending) labels.push(record._archiveTrash ? '移入回收站待同步' : info.restoring ? '恢复待同步' : '本机修改待同步');
-    if (record._archiveTrash && !info.canRestore && !info.conflict && !info.paused) labels.push('暂不可恢复 · 请检查同步面板');
-    return labels.join('；') || (record._archiveTrash ? '已在回收站' : '');
+    if (info.conflict) labels.push('Needs confirmation');
+    if (info.paused || sync.epochChanged) labels.push('Sync paused');
+    if (info.pending) labels.push(record._archiveTrash ? 'Trash pending sync' : info.restoring ? 'Restore pending sync' : 'Pending sync');
+    if (record._archiveTrash && !info.canRestore && !info.conflict && !info.paused) labels.push('Restore unavailable');
+    return labels.join(' · ') || (record._archiveTrash ? 'In Trash' : '');
   }
 
   function archiveMediaLabel(record) {
-    return [record.video_url && '视频链接', record.audio_url && '音频链接'].filter(Boolean).join(' · ') || '无媒体链接';
+    return [record.video_url && 'Video link', record.audio_url && 'Audio link'].filter(Boolean).join(' · ') || 'No media links';
   }
 
   function archiveStatus(message, error = false) {
@@ -1582,22 +1798,44 @@ if (!FEATURES.conversation) {
     status.classList.toggle('error', error);
   }
 
-  function openArchiveSyncPanel() {
-    void activateView('settings');
-    $('#syncPanel').tabIndex = -1;
-    $('#syncPanel').focus();
-    scrollToSection($('#syncPanel'));
+  async function openArchiveSyncPanel({ review = false } = {}) {
+    selectSettingsTab('data');
+    await activateView('settings');
+    let target = $('#syncPanel');
+    if (review) {
+      const reviewSection = $('#syncReviewSection');
+      const backupHistory = $('#syncPanelDetails [data-panel-key="recovery"]');
+      const firstItem = reviewSection?.querySelector('[data-panel-key="epoch-recovery"], [data-panel-key^="conflict:"], [data-panel-key^="collections-conflict:"], [data-panel-key^="collections-command:"]') ||
+        reviewSection?.querySelector('[data-candidate-id], [data-panel-key^="collections-candidate:"]') ||
+        backupHistory?.querySelector('[data-candidate-id], [data-panel-key^="collections-candidate:"]');
+      if (firstItem) {
+        firstItem.open = true;
+        const parent = firstItem.parentElement.closest('details');
+        if (parent) parent.open = true;
+        target = firstItem.querySelector(':scope > summary');
+      } else {
+        target = reviewSection || target;
+      }
+    }
+    target.focus({ preventScroll: true });
+    scrollToSection(target);
   }
 
   function renderArchiveSelection() {
     const count = archiveSelectedIds.size, total = archiveVisibleRecords.length;
-    $('#archiveSelectionCount').textContent = `已选 ${count} 项`;
+    $('#archiveFiles').dataset.selecting = String(selectingArchives);
+    $('#toggleArchiveSelection').setAttribute('aria-pressed', String(selectingArchives));
+    $('#toggleArchiveSelection').textContent = selectingArchives ? 'Done selecting' : 'Select';
+    $('#toggleArchiveSelection').disabled = archiveBatchBusy || (!total && !selectingArchives);
+    $('#archiveSelectionCount').textContent = `${count} selected`;
+    $('#archiveSelectionBar').hidden = !count;
     $('#archiveSelectAll').checked = total > 0 && count === total;
     $('#archiveSelectAll').indeterminate = count > 0 && count < total;
     $('#archiveSelectAll').disabled = !total || archiveBatchBusy;
     $('#archiveExportSelected').disabled = !count || archiveBatchBusy;
     $('#archiveDeleteSelected').hidden = archiveScope === 'trash';
     $('#archiveDeleteSelected').disabled = !count || archiveBatchBusy;
+    $('#archiveClearSelection').disabled = archiveBatchBusy;
     $('#archiveDates').querySelectorAll('[data-select-archive-id]').forEach(input => {
       input.checked = archiveSelectedIds.has(input.dataset.selectArchiveId);
       input.disabled = archiveBatchBusy;
@@ -1620,18 +1858,17 @@ if (!FEATURES.conversation) {
     const signature = JSON.stringify([record, status]);
     if (signature === archiveDetailSignature) return;
     archiveDetailSignature = signature;
-    const focusedAction = panel.contains(document.activeElement) ? document.activeElement.dataset.detailAction : null;
-    const action = (name, label, disabled = false) => `<button class="btn${name === 'delete' ? ' danger' : ''}" type="button" data-detail-action="${name}" data-detail-id="${esc(record.id)}"${disabled ? ' disabled' : ''}>${label}</button>`;
-    $('#archiveDetailsContent').innerHTML = `
-      <h3 class="archive-detail-title" data-archive-user-content>${esc(record.title || '未命名文本')}</h3>
-      <dl class="archive-detail-meta"><div><dt>学习日期</dt><dd>${esc(formatArchiveDate(record.document_date))}</dd></div><div><dt>最近更新</dt><dd>${esc(record.updated_at || '未记录')}</dd></div><div><dt>语言</dt><dd>${esc(languageName(record.language || 'nl'))}</dd></div><div><dt>标注</dt><dd>${record.annotations.length} 条</dd></div><div><dt>媒体</dt><dd>${archiveMediaLabel(record)}</dd></div></dl>
+    $('#archiveDetailsContent').innerHTML = archiveDetailsMarkup(record, status, trash);
+  }
+
+  function archiveDetailsMarkup(record, status, trash, showOpen = true) {
+    return `
+      <h3 class="archive-detail-title" data-archive-user-content>${esc(record.title || 'Untitled document')}</h3>
+      <dl class="archive-detail-meta"><div><dt>学习日期</dt><dd>${esc(formatArchiveDate(record.document_date))}</dd></div><div><dt>最近更新</dt><dd>${esc(record.updated_at || 'Not recorded')}</dd></div><div><dt>语言</dt><dd>${esc(languageName(record.language || 'nl'))}</dd></div>${record.annotations.length ? `<div><dt>Annotations</dt><dd>${record.annotations.length}</dd></div>` : ''}<div><dt>媒体</dt><dd>${archiveMediaLabel(record)}</dd></div></dl>
       ${status ? `<p class="archive-file-status">${esc(status)}</p>` : ''}
-      <div class="archive-detail-actions">${trash
-        ? action('restore', '恢复全文', !trash.canRestore || trash.conflict || trash.paused)
-        : action('open', '阅读') + (record._syncCandidate ? '' : action('edit', '编辑内容') + action('rename', '重命名') + action('delete', '移入回收站'))}${action('export', '下载全文备份')}${record._syncCandidate || (trash && !trash.canRestore) || trash?.conflict || trash?.paused || sync.epochChanged ? action('sync', '前往同步面板') : ''}</div>
-      <h4>正文摘要</h4><p class="archive-detail-summary" data-archive-user-content>${esc(archivePlainText(record.html).slice(0, 1000) || '未保存正文。')}</p>
-      <h4>标注释义与备注</h4><div class="archive-detail-annotations" data-archive-user-content>${record.annotations.map(item => `<div><strong>${esc(item.text || '')}</strong><p>${esc(item.meaning || '未添加释义')}</p>${item.note ? `<p>${esc(item.note)}</p>` : ''}</div>`).join('') || '<p>没有标注。</p>'}</div>`;
-    if (focusedAction) panel.querySelector(`[data-detail-action="${focusedAction}"]`)?.focus({ preventScroll: true });
+      ${trash || !showOpen ? '' : `<button class="doc-button doc-secondary" type="button" data-detail-open="${esc(record.id)}">Open document</button>`}
+      <h4>正文摘要</h4><p class="archive-detail-summary" data-archive-user-content>${esc(archivePlainText(record.html).slice(0, 1000) || 'No text saved.')}</p>
+      <h4>标注释义与备注</h4><div class="archive-detail-annotations" data-archive-user-content>${record.annotations.map(item => `<div><strong>${esc(item.text || '')}</strong><p>${esc(item.meaning || 'No definition added')}</p>${item.note ? `<p>${esc(item.note)}</p>` : ''}</div>`).join('') || '<p>No annotations.</p>'}</div>`;
   }
 
   function selectArchiveDetails(id, focus = false) {
@@ -1639,14 +1876,12 @@ if (!FEATURES.conversation) {
     $('#archiveDates').querySelectorAll('.archive-file-row').forEach(row => {
       const selected = row.dataset.archiveId === archiveDetailId;
       row.classList.toggle('active', selected);
-      row.setAttribute('aria-expanded', String(selected));
     });
     renderArchiveDetails();
-    if (focus && !$('#archiveDetails').hidden) $('#archiveDetails').focus({ preventScroll: true });
+    if (focus && !$('#archiveDetails').hidden) $('#archiveDetails').focus();
   }
 
   function closeArchiveDetails(focus = true) {
-    clearTimeout(archiveDetailTimer);
     const id = archiveDetailId;
     archiveDetailId = '';
     selectArchiveDetails('');
@@ -1658,47 +1893,71 @@ if (!FEATURES.conversation) {
     // 保留后台投影刷新时尚未提交的行内标题，搜索框和筛选控件不重建。
     if (dates.querySelector('.archive-rename-input')) return;
     const sync = archiveSyncStates(), all = archiveRecords(), query = archiveQuery.trim().toLocaleLowerCase();
-    const recentStart = Date.now() - 7 * 24 * 60 * 60 * 1000;
     archiveVisibleRecords = sortArchives(all.filter(record => {
       if (archiveLanguage !== 'all' && (record.language || 'nl') !== archiveLanguage) return false;
-      if (archiveScope === 'recent' && !(Date.parse(record.updated_at) >= recentStart)) return false;
       if (!query) return true;
       return [record.title, archivePlainText(record.html), ...(record.annotations || []).flatMap(item => [item.text, item.meaning, item.note])].join(' ').toLocaleLowerCase().includes(query);
     }));
     const visibleIds = new Set(archiveVisibleRecords.map(record => String(record.id)));
     for (const id of archiveSelectedIds) if (!visibleIds.has(id)) archiveSelectedIds.delete(id);
     $('#archiveCount').textContent = state.archives.length;
-    $('#archiveTotalCount').textContent = `${archiveVisibleRecords.length} / ${all.length}`;
+    const filtered = Boolean(query || archiveLanguage !== 'all');
+    $('#archiveTotalCount').textContent = filtered ? `${archiveVisibleRecords.length} / ${all.length}` : String(all.length);
+    $('#archiveClearFilters').hidden = !filtered;
     $('#archiveSort').value = state.archiveSort;
-    $('#archiveScopeHelp').textContent = archiveScope === 'trash'
-      ? '回收站保留全文和标注；恢复先保存在本机，随后同步。不提供永久删除。'
-      : archiveScope === 'recent' ? '显示最近 7 天更新的全文。导出包含标注与媒体链接，不含音频实体。' : '全文与独立词卡分开管理。导出包含标注与媒体链接，不含音频实体。';
-    document.querySelectorAll('[data-archive-scope]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.archiveScope === archiveScope)));
+    document.querySelectorAll('[data-archive-scope]').forEach(button => {
+      const active = button.dataset.archiveScope === archiveScope;
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+      if (active) $('#archiveFiles').setAttribute('aria-labelledby', button.id);
+    });
     document.querySelectorAll('[data-archive-layout]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.archiveLayout === state.archiveLayout)));
     dates.dataset.layout = state.archiveLayout;
     const focused = dates.contains(document.activeElement) ? document.activeElement : null;
     const focusedId = focused?.closest('.archive-file-row')?.dataset.archiveId;
-    const focusedAttribute = focused && [...focused.attributes].find(attribute => /^data-(?:open|edit|delete|restore|select|sync)-archive-id$/.test(attribute.name))?.name;
+    const openMenuId = dates.querySelector('.archive-file-menu[open]')?.closest('.archive-file-row').dataset.archiveId;
+    const focusedAttribute = focused && [...focused.attributes].find(attribute => /^data-(?:open|edit|delete|restore|select|sync|rename|export|details|menu)-archive-id$/.test(attribute.name))?.name;
     const rows = archiveVisibleRecords.map(record => {
       const id = esc(record.id), trash = record._archiveTrash, candidate = record._syncCandidate;
-      const status = archiveStateLabel(record, sync);
-      return `<article class="archive-date archive-file-row${String(record.id) === archiveDetailId ? ' active' : ''}" data-archive-id="${id}" tabindex="0" aria-label="${esc(record.title || '未命名文本')}" aria-expanded="${String(record.id) === archiveDetailId}" aria-controls="archiveDetails">
-        <label class="archive-file-select"><input type="checkbox" data-select-archive-id="${id}" aria-label="选择 ${esc(record.title || '未命名文本')}"></label>
-        <div class="archive-date-copy"><strong class="archive-name" data-archive-user-content${!trash && !candidate ? ` data-rename-archive-id="${id}" title="双击重命名"` : ''}>${esc(record.title || '未命名文本')}</strong>
-          <span>${esc(formatArchiveDate(record.document_date))} · ${esc(languageName(record.language || 'nl'))} · ${(record.annotations || []).length} 条标注</span>
-          <p class="archive-file-summary" data-archive-user-content>${esc(archivePlainText(record.html).slice(0, 180) || '未保存正文。')}</p>
-          <span>${archiveMediaLabel(record)}</span>${status ? `<span class="archive-file-status">${esc(status)}</span>` : ''}</div>
-        <div class="archive-row-actions">${trash
-          ? `<button class="btn" type="button" data-restore-archive-id="${id}"${!trash.canRestore || trash.conflict || trash.paused ? ' disabled' : ''}>恢复</button>${trash.conflict || trash.paused || !trash.canRestore ? `<button class="btn" type="button" data-sync-archive-id="${id}">处理同步</button>` : ''}`
-          : `<button class="btn" type="button" data-open-archive-id="${id}" data-open-archive-button="${id}">阅读</button>${candidate ? `<button class="btn" type="button" data-sync-archive-id="${id}">确认版本</button>` : `<button class="btn" type="button" data-edit-archive-id="${id}">编辑内容</button><button class="btn danger" type="button" data-delete-archive-id="${id}">删除</button>`}`}</div></article>`;
+      const title = esc(record.title || 'Untitled document');
+      const action = (name, label, { disabled = false, destructive = false } = {}) =>
+        `<button class="doc-button ${destructive ? 'doc-destructive' : 'doc-ghost'}" type="button" data-${name}-archive-id="${id}"${disabled ? ' disabled' : ''}>${label}</button>`;
+      const actions = [
+        action('details', 'View details'),
+        trash
+          ? action('restore', 'Restore', { disabled: !trash.canRestore || trash.conflict || trash.paused })
+          : action('open', 'Open document'),
+        !trash && !candidate ? action('edit', 'Edit content') + action('rename', 'Rename') : '',
+        action('export', 'Export backup'),
+        candidate || sync.epochChanged || (trash && (!trash.canRestore || trash.conflict || trash.paused))
+          ? action('sync', 'Review sync status') : '',
+        !trash && !candidate ? action('delete', 'Move to trash', { destructive: true }) : '',
+      ].join('');
+      const preview = archivePlainText(record.html);
+      const annotationCount = record.annotations.length;
+      const isGrid = state.archiveLayout === 'grid';
+      return `<article class="archive-date archive-file-row${String(record.id) === archiveDetailId ? ' active' : ''}" data-archive-id="${id}" tabindex="0" aria-label="${trash ? 'View details for' : 'Open'} ${title}">
+        <label class="archive-file-select"><input type="checkbox" data-select-archive-id="${id}" aria-label="Select ${esc(record.title || 'Untitled document')}"></label>
+        <div class="archive-date-copy"><strong class="archive-name" lang="${contentLanguage(record.title || '', record.language)}" data-archive-user-content>${title}</strong>
+          <p class="archive-file-summary" lang="${contentLanguage(preview, record.language)}" data-archive-user-content${preview ? '' : ' data-empty-preview'}>${esc(preview.slice(0, 260) || 'No text saved.')}</p></div>
+        <div class="archive-file-meta">
+          <span class="archive-file-language">${esc(languageName(record.language || 'nl'))}</span>
+          <span class="archive-file-date">${esc(formatArchiveDate(record.document_date, isGrid ? 'long' : 'short'))}</span>
+          ${annotationCount ? `<span class="archive-annotation-count">${annotationCount} ${annotationCount === 1 ? 'annotation' : 'annotations'}</span>` : ''}
+        </div>
+        <details class="archive-file-menu"${String(record.id) === openMenuId ? ' open' : ''}>
+          <summary class="doc-button doc-ghost doc-icon-button" data-menu-archive-id="${id}" aria-label="Actions for ${title}" title="Document actions">${toolbarIcon('ellipsis')}</summary>
+          <div class="archive-menu-actions">${actions}</div>
+        </details>
+      </article>`;
     }).join('');
-    const empty = archiveScope === 'trash' && typeof engine?.trash !== 'function' ? '回收站接口尚未就绪，请更新同步模块后重试。' : query || archiveLanguage !== 'all' ? '没有匹配的全文。可清除筛选后重试。' : archiveScope === 'trash' ? '回收站为空。' : archiveScope === 'recent' ? '最近 7 天没有更新的全文。' : '还没有历史全文。新建文本后，使用“保存到新文本”归档。';
+    const empty = archiveScope === 'trash' && typeof engine?.trash !== 'function' ? 'Trash is unavailable. Update the sync module and try again.' : filtered ? 'No matching documents.' : archiveScope === 'trash' ? 'Trash is empty.' : 'No saved documents yet.';
     dates.innerHTML = rows || `<div class="empty">${empty}</div>`;
     renderArchiveSelection();
     renderArchiveDetails(sync);
     if (focusedId) {
       const row = [...dates.querySelectorAll('.archive-file-row')].find(node => node.dataset.archiveId === focusedId);
-      (focusedAttribute ? row?.querySelector(`[${focusedAttribute}]`) : row)?.focus({ preventScroll: true });
+      (focusedAttribute ? (focused.matches('button') ? row?.querySelector(`button[${focusedAttribute}]`) : row?.querySelector(`[${focusedAttribute}]`)) : row)?.focus({ preventScroll: true });
     }
   }
 
@@ -1712,7 +1971,7 @@ if (!FEATURES.conversation) {
     $('#archiveDetails').hidden = true;
     $('#archiveReader').hidden = false;
     setInterfaceLanguageTheme(record.language || 'en');
-    renderArchiveReader(record);
+    renderArchiveReader(record, false);
     $('#backToArchiveList').focus({ preventScroll: true });
     scrollToSection($('#archiveView'));
   }
@@ -1724,6 +1983,7 @@ if (!FEATURES.conversation) {
     $('#archiveReader').querySelectorAll('audio').forEach(audio => audio.pause());
     $('#archiveReader').replaceChildren();
     $('#archiveReader').hidden = true;
+    queueNotebookOutline();
     $('#archiveListHeader').hidden = false;
     $('#archiveDates').hidden = false;
     $('#archiveManager').hidden = false;
@@ -1752,6 +2012,10 @@ if (!FEATURES.conversation) {
     $('#workspace').inert = true;
     try {
       if (!await saveArchiveToCloud(changes)) { Object.assign(state, identity); return; }
+      if (mode !== 'new' && String(document.id) === selectedArchiveId) {
+        const updatedArchive = state.archives.find(item => String(item.id) === selectedArchiveId);
+        if (updatedArchive) renderArchiveReader(updatedArchive);
+      }
       state.lastArchivedDate = document.document_date;
       clearCurrentEditor('本机已保存 · 等待同步');
       save(); render(); renderArchives();
@@ -1775,7 +2039,7 @@ if (!FEATURES.conversation) {
       if (!confirmed) snapshotBackup('before-delete-document');
       if (button) button.disabled = true;
       if (!await deleteArchiveFromCloud(id)) {
-        archiveStatus('移入回收站未完成，现有内容已保留。', true);
+        archiveStatus('Could not move the document to trash. It is still saved.', true);
         return false;
       }
       if (String(state.editingArchiveId) === id) {
@@ -1786,7 +2050,7 @@ if (!FEATURES.conversation) {
       save(); render(); renderArchives();
       if (!confirmed) {
         archiveStatus('已在本机移入回收站，删除待同步。独立词卡保持不变。');
-        notify('已在本机移入回收站，待同步。');
+        notify('Moved to trash locally. Waiting to sync.');
       }
       return true;
     } finally {
@@ -1808,7 +2072,7 @@ if (!FEATURES.conversation) {
     }
     archiveBusyIds.add(id);
     try {
-      if (!await confirmAction(`恢复“${item.data?.title || '未命名文本'}”？恢复后会先保存在本机，再同步到其他设备。`, { title: '恢复全文', confirmLabel: '恢复' })) return;
+      if (!await confirmAction(`Restore “${item.data?.title || 'Untitled document'}”? It will be saved here, then synced to other devices.`, { title: '恢复全文', confirmLabel: '恢复' })) return;
       item = lookup();
       if (!item?.canRestore || item.conflict || item.paused) {
         archiveStatus('数据状态已变化，未提交恢复。请检查同步面板。', true);
@@ -1821,7 +2085,7 @@ if (!FEATURES.conversation) {
       }
       archiveSelectedIds.delete(id);
       save(); render(); renderArchives();
-      archiveStatus('已在本机恢复，恢复待同步。可切换“全部”查看；云端状态以同步面板为准。');
+      archiveStatus('Restored locally. Find it under All and check the Sync panel for cloud status.');
       notify('已在本机恢复全文，待同步。');
     } finally {
       archiveBusyIds.delete(id);
@@ -1837,14 +2101,14 @@ if (!FEATURES.conversation) {
         .filter(key => source[key] !== undefined).map(key => [key, source[key]]));
     });
     const payload = { version: 1, exportedAt: new Date().toISOString(), type: 'notebook-document-export',
-      description: '全文、标注和媒体链接；不包含音频实体、独立词卡或同步队列。此文件不是完整同步备份。', documents };
+      description: 'Includes documents, annotations, and media links. Audio files, standalone flashcards, and the sync queue require a full backup.', documents };
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = `notebook-documents-${new Date().toISOString().slice(0, 10)}.json`;
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    archiveStatus(`已导出 ${documents.length} 篇全文，包含标注和媒体链接，不含音频实体或独立词卡。`);
+    archiveStatus(`Exported ${documents.length} documents with annotations and media links.`);
   }
 
   async function deleteSelectedArchives() {
@@ -1854,7 +2118,7 @@ if (!FEATURES.conversation) {
     archiveBatchBusy = true;
     renderArchiveSelection();
     try {
-      if (!await confirmAction(`将所选 ${records.length} 篇全文逐项移入回收站？独立词卡不会删除；需要确认的内容会跳过，失败项会保留。`, { title: '批量移入回收站', confirmLabel: '逐项移入' })) return;
+      if (!await confirmAction(`Move ${records.length} selected documents to trash? Flashcards are kept. Items needing confirmation are skipped.`, { title: '批量移入回收站', confirmLabel: '逐项移入' })) return;
       snapshotBackup('before-delete-documents');
       let removed = 0, skipped = 0;
       const failures = [];
@@ -1864,8 +2128,8 @@ if (!FEATURES.conversation) {
         if (await removeArchive(record.id, null, true)) removed++;
         else failures.push(record.title || record.id);
       }
-      archiveStatus(`本机已移入 ${removed} 项，待同步；跳过 ${skipped} 项（需要确认或已不在列表）；失败 ${failures.length} 项。${failures.length ? `失败项：${failures.join('、')}` : ''}`, failures.length > 0);
-      notify(`批量结果：本机移入 ${removed} 项，跳过 ${skipped} 项，失败 ${failures.length} 项。`);
+      archiveStatus(`Moved ${removed} locally. ${skipped} skipped, ${failures.length} failed. Sync pending.${failures.length ? `Failed items: ${failures.join(', ')}` : ''}`, failures.length > 0);
+      notify(`Moved ${removed} locally. ${skipped} skipped, ${failures.length} failed.`);
     } finally {
       archiveBatchBusy = false;
       renderArchives();
@@ -1883,17 +2147,27 @@ if (!FEATURES.conversation) {
     }
   }
 
-  function openEditorForArchive(id) {
+  async function openEditorForArchive(id, focusSelector = '') {
     const record = state.archives.find(item => item.id === id);
     if (!record) return;
     if (!editableSyncRecord('document', id, record)) { openArchiveSyncPanel(); return; }
+    if (state.editingArchiveId === record.id && !editor.classList.contains('is-blank')) {
+      await activateView('editor');
+      state.editorMode = 'edit';
+      applyEditorMode();
+      if (focusSelector) $(focusSelector)?.focus();
+      else editorAdapter.focus('start');
+      return;
+    }
+    if (!editor.classList.contains('is-blank') && editorText().trim() &&
+        !await confirmAction('Replace the current editor draft with this document?', { title: 'Open document in editor', confirmLabel: 'Replace draft' })) return;
     state.editingArchiveId = record.id;
     state.documentId = record.id;
     state.documentDate = record.document_date;
     state.currentLanguage = record.language || 'nl';
     state.cardLanguage = state.currentLanguage;
-    $('#docTitle').value = record.title || '未命名文本';
-    $('#documentDate').value = record.document_date;
+    $('#docTitle').value = record.title || 'Untitled document';
+    $('#documentDate').value = record.document_date || '';
     setEditorContent(record.html || '');
     state.videoUrl = record.video_url || '';
     clearLocalAudioUrl();
@@ -1938,31 +2212,38 @@ if (!FEATURES.conversation) {
     syncRouteState('editor');
     save();
     render();
-    editorAdapter.focus('start');
+    if (focusSelector) $(focusSelector)?.focus();
+    else editorAdapter.focus('start');
   }
 
-  function beginArchiveRename(titleNode) {
-    if (!titleNode || archiveScope === 'trash' || $('#archiveDates').querySelector('.archive-rename-input')) return;
-    const record = state.archives.find(item => String(item.id) === titleNode.dataset.renameArchiveId);
+  function beginArchiveRename(titleNode, id) {
+    const inReader = Boolean(titleNode?.closest('#archiveReader'));
+    if (!titleNode || archiveScope === 'trash' || $('#archiveView').querySelector('.archive-rename-input')) return;
+    const record = state.archives.find(item => String(item.id) === id);
     if (!record) return;
     if (!editableSyncRecord('document', record.id, record)) { openArchiveSyncPanel(); return; }
     const input = document.createElement('input');
     input.className = 'archive-rename-input';
-    input.setAttribute('aria-label', '重命名全文');
+    input.setAttribute('aria-label', 'Rename document');
     input.maxLength = 300;
-    input.value = record.title || '未命名文本';
+    input.value = record.title || 'Untitled document';
     titleNode.replaceWith(input);
     input.focus(); input.select();
     let committed = false, pending = false;
     const finish = focus => {
       input.onblur = null;
       input.replaceWith(titleNode);
+      if (inReader) {
+        const updated = state.archives.find(item => String(item.id) === id);
+        if (updated) renderArchiveReader(updated);
+        if (focus) $('#archiveReader summary')?.focus({ preventScroll: true });
+      }
       renderArchives();
-      if (focus) [...$('#archiveDates').querySelectorAll('.archive-file-row')].find(row => row.dataset.archiveId === String(record.id))?.focus({ preventScroll: true });
+      if (focus && !inReader) [...$('#archiveDates').querySelectorAll('.archive-file-row')].find(row => row.dataset.archiveId === String(record.id))?.focus({ preventScroll: true });
     };
     const commit = async (focus = false) => {
       if (committed || pending) return;
-      const nextTitle = input.value.trim() || record.title || '未命名文本';
+      const nextTitle = input.value.trim() || record.title || 'Untitled document';
       if (nextTitle === record.title) { committed = true; finish(focus); return; }
       if (!state.archives.some(item => String(item.id) === String(record.id))) {
         archiveStatus('此全文已不在活动列表；标题输入保留，请复制后取消编辑。', true);
@@ -1996,15 +2277,30 @@ if (!FEATURES.conversation) {
     $('#archiveSearch').value = ''; $('#archiveLanguageFilter').value = 'all';
     renderArchives(); $('#archiveSearch').focus();
   };
-  document.querySelectorAll('[data-archive-scope]').forEach(button => button.onclick = () => {
+  const archiveScopeTabs = [...document.querySelectorAll('[data-archive-scope]')];
+  archiveScopeTabs.forEach(button => button.onclick = () => {
     archiveScope = button.dataset.archiveScope;
     closeArchiveDetails(false);
     renderArchives();
   });
+  $('.archive-scopes').onkeydown = event => {
+    const index = archiveScopeTabs.indexOf(event.target);
+    if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? archiveScopeTabs[0] : event.key === 'End'
+      ? archiveScopeTabs.at(-1) : archiveScopeTabs[(index + (event.key === 'ArrowLeft' ? -1 : 1) + archiveScopeTabs.length) % archiveScopeTabs.length];
+    next.focus();
+    next.click();
+  };
   document.querySelectorAll('[data-archive-layout]').forEach(button => button.onclick = () => {
     state.archiveLayout = button.dataset.archiveLayout;
     save(); renderArchives();
   });
+  $('#toggleArchiveSelection').onclick = () => {
+    selectingArchives = !selectingArchives;
+    if (!selectingArchives) archiveSelectedIds.clear();
+    renderArchiveSelection();
+  };
   $('#archiveSelectAll').onchange = event => {
     for (const record of archiveVisibleRecords) {
       if (event.target.checked) archiveSelectedIds.add(String(record.id));
@@ -2021,10 +2317,31 @@ if (!FEATURES.conversation) {
   };
   $('#archiveExportSelected').onclick = () => exportArchives(archiveVisibleRecords.filter(record => archiveSelectedIds.has(String(record.id))));
   $('#archiveDeleteSelected').onclick = deleteSelectedArchives;
+  $('#archiveClearSelection').onclick = () => {
+    archiveSelectedIds.clear();
+    renderArchiveSelection();
+    $('#archiveSelectAll').focus();
+  };
+  document.addEventListener('click', event => {
+    $('#archiveDates').querySelectorAll('.archive-file-menu[open]').forEach(menu => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
   $('#archiveDates').onclick = async event => {
-    clearTimeout(archiveDetailTimer);
     const target = event.target;
     if (target.closest('input,label')) return;
+    const menu = target.closest('.archive-file-menu');
+    if (menu) {
+      if (!target.closest('button')) return;
+      menu.open = false;
+      menu.querySelector('summary').focus({ preventScroll: true });
+    }
+    const details = target.closest('[data-details-archive-id]');
+    if (details) return selectArchiveDetails(details.dataset.detailsArchiveId, true);
+    const rename = target.closest('button[data-rename-archive-id]');
+    if (rename) return beginArchiveRename(rename.closest('.archive-file-row').querySelector('.archive-name'), rename.dataset.renameArchiveId);
+    const exportButton = target.closest('[data-export-archive-id]');
+    if (exportButton) return exportArchives(archiveVisibleRecords.filter(record => String(record.id) === exportButton.dataset.exportArchiveId));
     const open = target.closest('[data-open-archive-id]');
     if (open) return openArchiveReader(open.dataset.openArchiveId);
     const edit = target.closest('[data-edit-archive-id]');
@@ -2035,43 +2352,33 @@ if (!FEATURES.conversation) {
     if (restore) return restoreArchive(restore.dataset.restoreArchiveId, restore);
     if (target.closest('[data-sync-archive-id]')) return openArchiveSyncPanel();
     const row = target.closest('.archive-file-row');
-    // 给双击留出判定窗口，避免首击展开详情改变正文或标题的位置。
-    if (row) archiveDetailTimer = setTimeout(() => selectArchiveDetails(row.dataset.archiveId), 240);
+    if (row) activateArchiveRow(row.dataset.archiveId);
   };
-  $('#archiveDates').ondblclick = event => {
-    clearTimeout(archiveDetailTimer);
-    if (event.target.closest('button,input,select,label')) return;
-    const titleNode = event.target.closest('[data-rename-archive-id]');
-    if (titleNode) return beginArchiveRename(titleNode);
-    const row = event.target.closest('.archive-file-row');
-    if (row && archiveScope !== 'trash') openArchiveReader(row.dataset.archiveId);
-  };
+  function activateArchiveRow(id) {
+    if (archiveScope === 'trash') selectArchiveDetails(id, true);
+    else openArchiveReader(id);
+  }
   $('#archiveDates').onkeydown = event => {
-    if (event.target.matches('.archive-file-row') && event.key === 'Enter') {
-      event.preventDefault(); selectArchiveDetails(event.target.dataset.archiveId, true);
+    if (event.target.matches('.archive-file-row') && ['Enter', ' '].includes(event.key)) {
+      event.preventDefault();
+      activateArchiveRow(event.target.dataset.archiveId);
     }
   };
   $('#archiveDetailsClose').onclick = () => closeArchiveDetails();
   $('#archiveView').addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || event.target.matches('input,textarea,select')) return;
-    if (!$('#archiveDetails').hidden) { event.preventDefault(); closeArchiveDetails(); }
-    else if (!$('#archiveReader').hidden) { event.preventDefault(); closeArchiveReader(); }
+    if (event.key !== 'Escape' || event.target.matches('input,textarea,select') || $('#readerDetailsDialog').open) return;
+    const menu = $('#archiveView').querySelector(':is(.archive-file-menu, .raven-action-menu)[open]');
+    if (menu) {
+      event.preventDefault();
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    }
+    else if (!$('#archiveDetails').hidden) { event.preventDefault(); closeArchiveDetails(); }
+    else if (!$('#archiveReader').hidden && !$('#readerDetailsDialog').open) { event.preventDefault(); $('#backToArchiveList').click(); }
   });
   $('#archiveDetailsContent').onclick = event => {
-    const button = event.target.closest('[data-detail-action]');
-    if (!button || button.disabled) return;
-    const id = button.dataset.detailId;
-    if (button.dataset.detailAction === 'open') openArchiveReader(id);
-    if (button.dataset.detailAction === 'edit') openEditorForArchive(id);
-    if (button.dataset.detailAction === 'delete') void removeArchive(id, button);
-    if (button.dataset.detailAction === 'restore') void restoreArchive(id, button);
-    if (button.dataset.detailAction === 'sync') openArchiveSyncPanel();
-    if (button.dataset.detailAction === 'export') exportArchives(archiveVisibleRecords.filter(record => String(record.id) === id));
-    if (button.dataset.detailAction === 'rename') {
-      const titleNode = [...$('#archiveDates').querySelectorAll('[data-rename-archive-id]')].find(node => node.dataset.renameArchiveId === id);
-      beginArchiveRename(titleNode);
-      titleNode?.closest('.archive-file-row')?.scrollIntoView({ block: 'nearest' });
-    }
+    const button = event.target.closest('[data-detail-open]');
+    if (button) openArchiveReader(button.dataset.detailOpen);
   };
   $('#archiveNewTextBtn').onclick = async () => {
     if (documentSaveBusy) return;
@@ -2083,10 +2390,6 @@ if (!FEATURES.conversation) {
   $('#refreshArchives').onclick = refreshArchives;
 
   // ── 从选区提取原句 ────────────────────────────────
-  function defaultDocumentTitle(language) {
-    return language === 'ja' ? '日语文本' : language === 'en' ? '英语文本' : '荷兰语文本';
-  }
-
   function applyLanguageUI() {
     setInterfaceLanguageTheme(state.currentLanguage);
     document.querySelectorAll('[data-language]').forEach(input => {
@@ -2096,12 +2399,7 @@ if (!FEATURES.conversation) {
     });
     $('#editorLanguageLabel').textContent = languageName(state.currentLanguage);
     document.querySelectorAll('[data-card-language]').forEach(button => button.classList.toggle('active', button.dataset.cardLanguage === state.cardLanguage));
-    $('#docTitle').placeholder = defaultDocumentTitle(state.currentLanguage);
-    editor.dataset.placeholder = state.currentLanguage === 'ja'
-      ? '点击这里粘贴日语文本。\n\n选中单词或短语，即可加入你的日语 Collection。'
-      : state.currentLanguage === 'en'
-        ? '点击这里粘贴英语 transcript。\n\n选中一个词或短语，即可加入你的英语 Collection。'
-        : '点击这里粘贴荷兰语 transcript。\n\n选中一个词或短语，即可加入你的荷兰语 Collection。';
+    editor.dataset.placeholder = `Paste or write your ${languageName(state.currentLanguage)} text here.\n\nSelect a word or phrase to save it as a flashcard.`;
     editorAdapter.refreshPlaceholder();
     $('#japaneseAnalyzer').hidden = state.currentLanguage !== 'ja';
     $('#japaneseAnalyzerBody').hidden = !state.japaneseAnalyzerOpen;
@@ -2110,14 +2408,8 @@ if (!FEATURES.conversation) {
 
   document.querySelectorAll('[data-language]').forEach(input => {
     input.onchange = () => {
-      const previousLanguage = state.currentLanguage;
-      const currentTitle = $('#docTitle').value.trim();
       state.currentLanguage = input.dataset.language;
       state.cardLanguage = state.currentLanguage;
-      const previousTranscriptTitle = previousLanguage === 'ja' ? '日语 transcript' : previousLanguage === 'en' ? '英语 transcript' : '荷兰语 transcript';
-      if (!currentTitle || currentTitle === defaultDocumentTitle(previousLanguage) || currentTitle === previousTranscriptTitle) {
-        $('#docTitle').value = defaultDocumentTitle(state.currentLanguage);
-      }
       applyLanguageUI();
       input.closest('details')?.removeAttribute('open');
       save();
@@ -2154,11 +2446,15 @@ if (!FEATURES.conversation) {
     $('#editorTools').hidden = state.editorMode === 'read';
   }
 
-  $('#editorModeToggle').onclick = () => {
-    state.editorMode = state.editorMode === 'read' ? 'edit' : 'read';
+  function switchEditorMode(mode) {
+    state.editorMode = mode;
     applyEditorMode();
     save();
-  };
+    if (mode === 'read') $('#editorModeToggle').focus({ preventScroll: true });
+    else editorAdapter.focus();
+  }
+  $('#editorModeToggle').onclick = () => switchEditorMode('edit');
+  $('#editorReadMode').onclick = () => switchEditorMode('read');
   $('#closeLanguageAssistant').onclick = () => { state.languageAssistantOpen = false; applyLanguageAssistantState(); save(); };
 
   function runEditorCommand(command, value = null) {
@@ -2203,7 +2499,7 @@ if (!FEATURES.conversation) {
     button.onclick = () => {
       const action = button.dataset.editorAction;
       if (action === 'link') {
-        const url = prompt('输入链接地址（https://…）');
+        const url = prompt('Enter a link URL (https://…)');
         if (!url) return;
         try {
           const parsed = new URL(url);
@@ -2213,7 +2509,7 @@ if (!FEATURES.conversation) {
       }
       if (action === 'divider') runEditorCommand('insertHorizontalRule');
       if (action === 'highlight') runEditorCommand('hiliteColor', '#fbe6a9');
-      if (action === 'table') runEditorCommand('insertHTML', '<table><tbody><tr><td>内容</td><td>内容</td></tr><tr><td>内容</td><td>内容</td></tr></tbody></table><p><br></p>');
+      if (action === 'table') runEditorCommand('insertHTML', '<table><tbody><tr><td>Content</td><td>Content</td></tr><tr><td>Content</td><td>Content</td></tr></tbody></table><p><br></p>');
       button.closest('details')?.removeAttribute('open');
     };
   });
@@ -2344,13 +2640,13 @@ if (!FEATURES.conversation) {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || '日语解析暂时不可用。');
-      if (!Array.isArray(data.tokens) || !data.tokens.length) throw new Error('没有收到有效的分词结果。');
+      if (!Array.isArray(data.tokens) || !data.tokens.length) throw new Error('The analyzer returned no valid results.');
       japaneseAnalysis = { sentence: text, tokens: data.tokens, translation: data.translation || '' };
       selectedJapaneseTokenIndex = -1;
       renderJapaneseAnalysis();
       $('#japaneseAnalyzerStatus').textContent = '完成。点击词语查看详情。';
     } catch (error) {
-      $('#japaneseAnalyzerStatus').textContent = error.message || '日语解析暂时不可用。';
+      $('#japaneseAnalyzerStatus').textContent = englishErrorMessage(error.message, 'Japanese analysis is temporarily unavailable.');
     } finally {
       button.disabled = false;
       button.textContent = '解析';
@@ -2367,20 +2663,20 @@ if (!FEATURES.conversation) {
     renderJapaneseAnalysis();
     const detail = $('#japaneseWordDetail');
     detail.hidden = false;
-    detail.innerHTML = '<p>正在查询词语详情…</p>';
+    detail.innerHTML = '<p>Looking up word details…</p>';
     try {
       const response = await fetch(apiRequestUrl(apiConfig.baseUrl + '/api/japanese/word-detail'), {
         method: 'POST', headers: apiHeaders(), credentials: 'include', body: JSON.stringify({ word: token.word, sentence: japaneseAnalysis.sentence })
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || '词语详情暂时不可用。');
+      if (!response.ok) throw new Error(data.error || 'Word details are temporarily unavailable.');
       japaneseAnalysis.tokens[index].detail = data;
       const meta = [data.furigana, data.romaji, data.pos, data.dictionaryForm && data.dictionaryForm !== data.originalWord ? '原形：' + data.dictionaryForm : ''].filter(Boolean).join(' · ');
-      detail.innerHTML = `<h3>${esc(data.originalWord || token.word)}</h3><div class="ja-word-meta">${esc(meta)}</div><p><strong>${esc(data.chineseTranslation || '暂无释义')}</strong></p><p>${esc(data.explanation || '')}</p><div class="ja-word-actions"><button class="btn primary" id="saveJapaneseWord" type="button">加入词卡</button><button class="btn" id="speakJapaneseWord" type="button">朗读词语</button></div>`;
+      detail.innerHTML = `<h3>${esc(data.originalWord || token.word)}</h3><div class="ja-word-meta">${esc(meta)}</div><p><strong>${esc(data.chineseTranslation || 'No definition available')}</strong></p><p>${esc(data.explanation || '')}</p><div class="ja-word-actions"><button class="btn primary" id="saveJapaneseWord" type="button">加入词卡</button><button class="btn" id="speakJapaneseWord" type="button">朗读词语</button></div>`;
       $('#saveJapaneseWord').onclick = () => saveJapaneseWordCard(index);
       $('#speakJapaneseWord').onclick = event => speakSentence(data.originalWord || token.word, event.currentTarget, 'ja');
     } catch (error) {
-      detail.innerHTML = `<p>${esc(error.message || '词语详情暂时不可用。')}</p>`;
+      detail.innerHTML = `<p>${esc(englishErrorMessage(error.message, 'Word details are temporarily unavailable.'))}</p>`;
     }
   };
 
@@ -2436,7 +2732,7 @@ if (!FEATURES.conversation) {
       save();
       closePop();
     } catch (error) {
-      notify(error.message || '日语读音暂时不可用。');
+      notify(englishErrorMessage(error.message, 'Japanese reading is temporarily unavailable.'), 'error');
     } finally {
       button.disabled = false;
       button.textContent = '＋ 添加读音';
@@ -2462,6 +2758,7 @@ if (!FEATURES.conversation) {
     proxyUrl = $('#proxyUrl').value.trim().replace(/\/$/, '');
     if (!proxyUrl) { $('#proxyUrl').focus(); return; }
     localStorage.setItem(gptKey, proxyUrl);
+    updateConnectionStatus();
     $('#gptDialog').close();
   };
 
@@ -2500,7 +2797,7 @@ if (!FEATURES.conversation) {
       });
       if (!res.ok) {
         const detail = await res.json().catch(() => ({}));
-        throw new Error(detail.error || ('翻译服务返回 ' + res.status));
+        throw new Error(detail.error || ('Translation service returned HTTP ' + res.status));
       }
       const data = await res.json();
       let translated = data;
@@ -2510,21 +2807,21 @@ if (!FEATURES.conversation) {
       const english = translated.english || translated.en || '';
       const chinese = translated.chinese || translated.zh || '';
       const grammar = translated.grammar || translated.grammar_analysis || '';
-      if (!english && !chinese) throw new Error('未收到可用翻译');
+      if (!english && !chinese) throw new Error('No usable translation was returned');
       $('#dialogTitle').textContent = 'GPT 翻译与语法';
       $('#gptResult').innerHTML =
-        '<strong>English</strong><p>' + esc(english || '暂无') + '</p>' +
-        '<strong>中文</strong><p>' + esc(chinese || '暂无') + '</p>' +
-        '<strong>重点语法</strong><p>' + esc(grammar || '暂无额外语法说明。') + '</p>';
+        '<strong>English</strong><p data-user-content>' + esc(english || 'Unavailable') + '</p>' +
+        '<strong>Chinese</strong><p data-user-content>' + esc(chinese || 'Unavailable') + '</p>' +
+        '<strong>Grammar notes</strong><p data-user-content>' + esc(grammar || 'No additional grammar notes.') + '</p>';
       $('#meaning').value = prefersEnglishMeaning ? (english || chinese) : (chinese || english);
       $('#note').value = [
-        prefersEnglishMeaning ? (chinese && ('中文：' + chinese)) : (english && ('English: ' + english)),
-        grammar && ('语法：' + grammar)
+        prefersEnglishMeaning ? (chinese && ('Chinese: ' + chinese)) : (english && ('English: ' + english)),
+        grammar && ('Grammar: ' + grammar)
       ].filter(Boolean).join('\n');
     } catch (err) {
       $('#dialogTitle').textContent = 'GPT 翻译未完成';
       $('#gptResult').innerHTML =
-        '<strong>翻译暂未完成</strong><p>' + esc(err.message) + '。可稍后重试；若持续出现，请检查后端 Worker 日志与 DeepSeek 额度。</p>';
+        '<strong>Translation incomplete</strong><p>' + esc(englishErrorMessage(err.message, 'The translation service could not complete the request.')) + ' Try again later.</p>';
     }
   };
 
@@ -2580,7 +2877,7 @@ if (!FEATURES.conversation) {
     const id = e.target.dataset.id;
     if (!id) return;
     const cardToDelete = state.items.find(item => String(item.id) === String(id));
-    if (!cardToDelete || !editableSyncRecord('card', id, cardToDelete) || !await confirmAction(`删除词卡“${cardToDelete.text}”？`, { title: '删除词卡', confirmLabel: '删除' })) return;
+    if (!cardToDelete || !editableSyncRecord('card', id, cardToDelete) || !await confirmAction(`Delete flashcard “${cardToDelete.text}”?`, { title: '删除词卡', confirmLabel: '删除' })) return;
     snapshotBackup('before-delete-card');
 
     if (!await deleteFromCloud(id)) return;
@@ -2591,6 +2888,16 @@ if (!FEATURES.conversation) {
 
   // ── 保存、清空、导出 ─────────────────────────────
   $('#saveAsNewBtn').onclick = () => saveCurrentDocument('new');
+  $('#saveEditorCopy').onclick = () => {
+    $('#editorDocumentMore').open = false;
+    return saveCurrentDocument('new');
+  };
+  $('#editorBackToDocuments').onclick = async () => {
+    if (documentSaveBusy || !save()) return;
+    if (!$('#archiveReader').hidden) closeArchiveReader();
+    await activateView('history');
+    $('#archiveSearch').focus({ preventScroll: true });
+  };
   $('#updateHistoryBtn').onclick = () => saveCurrentDocument('update');
   editor.addEventListener('click', event => {
     if (event.target.closest('#newTextBtn')) startNewText();
@@ -2599,7 +2906,10 @@ if (!FEATURES.conversation) {
     state.documentDate = $('#documentDate').value;
     save();
   };
-  $('#docTitle').addEventListener('input', save);
+  $('#docTitle').addEventListener('input', () => {
+    $('#docTitle').lang = contentLanguage($('#docTitle').value, state.currentLanguage);
+    save();
+  });
 
   if ($('#clearDoc')) $('#clearDoc').onclick = async () => {
     if (await confirmAction('清空当前编辑区？未保存内容将丢失，已收集词卡不会删除。', { title: '清空编辑区', confirmLabel: '清空' })) {
@@ -2666,8 +2976,8 @@ if (!FEATURES.conversation) {
       if (!session.authenticated || typeof session.email !== 'string' || !session.email) {
         throw new Error('Cloudflare Access 会话无效，请重新登录。');
       }
-      stopSyncNetwork();
-      if (syncBusy && engine) await engine.sync();
+      if (switching) stopSyncNetwork();
+      if (syncFlight) await syncFlight;
       apiConfig = { baseUrl, email: session.email };
       localStorage.setItem(apiKey, JSON.stringify(apiConfig));
       localStorage.setItem(scopeKey, baseUrl);
@@ -2680,8 +2990,8 @@ if (!FEATURES.conversation) {
       }
       return await connectAndSync();
     } catch (error) {
-      syncFailure = '连接未完成';
-      notify(error?.message || '暂未连上云端，请检查连接设置后重试。本机内容已保留。', 'error');
+      syncFailure = 'Connection incomplete';
+      notify(englishErrorMessage(error?.message, 'Could not connect to the cloud. Check Settings and try again. Your local content is safe.'), 'error');
       updateSyncIndicator();
       return false;
     }
@@ -2697,12 +3007,13 @@ if (!FEATURES.conversation) {
   $('#quickConnectServices').onclick = async event => {
     const button = event.currentTarget;
     button.disabled = true;
-    button.textContent = '正在连接…';
+    button.textContent = 'Connecting…';
     proxyUrl = defaultGptProxyUrl;
     localStorage.setItem(gptKey, proxyUrl);
     const ok = await connectApiAt(defaultApiBaseUrl);
     button.disabled = false;
-    button.textContent = ok ? '已连接云端和 GPT' : '重新连接';
+    button.textContent = ok ? 'Reconnect Cloud and GPT' : 'Retry connection';
+    updateConnectionStatus();
   };
 
   $('#disconnectApi').onclick = e => {
@@ -2710,45 +3021,77 @@ if (!FEATURES.conversation) {
     stopSyncNetwork();
     localStorage.setItem(scopeKey, activeScope);
     apiConfig = { baseUrl: '', email: '' };
+    syncFailure = '';
     localStorage.removeItem(apiKey);
     sessionStorage.removeItem(apiKey);
     updateSyncIndicator();
     $('#apiDialog').close();
   };
 
-  // ── 设置页面：复习间隔与音频速度 ───────────────────
+  function updateConnectionStatus(status = combinedSyncStatus()) {
+    $('#cloudConnectionStatus').textContent = isApiOnline()
+      ? status?.ready && !status.error && !syncFailure ? 'Connected' : 'Configured · sync pending'
+      : 'Offline';
+    $('#gptConnectionStatus').textContent = proxyUrl ? 'Configured' : 'Not configured';
+  }
+
   function populateSettingsForm() {
     $('#intervalInput').value = state.reviewIntervals.join(', ');
     $('#intervalPreview').textContent = intervalSummary();
     $('#audioSpeed').value = String(state.audioSpeed);
-    $('#quickConnectServices').textContent = isApiOnline() && proxyUrl ? '云端和翻译已配置' : '一键连接云端和 GPT';
-    const backup = JSON.parse(localStorage.getItem(backupKey) || 'null');
-    $('#backupStatus').textContent = backup?.savedAt
-      ? `最近备份：${new Intl.DateTimeFormat(state.displayLanguage === 'en' ? 'en-US' : 'zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(backup.savedAt))}`
-      : '尚未创建本地备份。';
+    $('#resetSpeechSpeed').hidden = state.audioSpeed === 1;
+    $('#quickConnectServices').textContent = isApiOnline() && proxyUrl ? 'Reconnect Cloud and GPT' : 'Connect Cloud and GPT';
+    updateConnectionStatus();
   }
-  $('#intervalInput').oninput = () => {
+
+  function showPreferenceStatus(selector, success) {
+    const status = $(selector);
+    status.dataset.error = String(!success);
+    status.textContent = success ? 'Saved' : 'Could not save this setting.';
+  }
+
+  function savePreferences(patch) {
+    if (!syncInitialized || activeScope !== initialScope) return false;
+    try {
+      const persisted = JSON.parse(localStorage.getItem(key));
+      if (!persisted) return false;
+      // Merge into the latest persisted state without writing back any editor content.
+      localStorage.setItem(key, JSON.stringify({ ...persisted, ...patch }));
+      Object.assign(state, patch);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  const audioSpeedInput = $('#audioSpeed');
+  function saveSpeechSpeed(value) {
+    const success = savePreferences({ audioSpeed: value });
+    audioSpeedInput.value = String(state.audioSpeed);
+    $('#resetSpeechSpeed').hidden = state.audioSpeed === 1;
+    showPreferenceStatus('#audioSpeedStatus', success);
+    if (document.activeElement === $('#resetSpeechSpeed') && state.audioSpeed === 1) audioSpeedInput.focus();
+  }
+  audioSpeedInput.onchange = () => saveSpeechSpeed(Number(audioSpeedInput.value));
+  $('#resetSpeechSpeed').onclick = () => saveSpeechSpeed(1);
+  $('#intervalInput').onchange = () => {
     const parsed = parseIntervals($('#intervalInput').value);
-    $('#intervalPreview').textContent = parsed ? intervalSummary(parsed) : '请输入从小到大的正整数，例如：1, 2, 4, 7, 15, 30, 60';
-  };
-  $('#resetLearningSettings').onclick = () => {
-    $('#intervalInput').value = defaultIntervals.join(', ');
-    $('#intervalPreview').textContent = intervalSummary(defaultIntervals);
-    $('#audioSpeed').value = '1';
-  };
-  $('#saveLearningSettings').onclick = () => {
-    const parsed = parseIntervals($('#intervalInput').value);
+    const status = $('#intervalPreview');
     if (!parsed) {
-      $('#intervalInput').focus();
-      $('#intervalPreview').textContent = '格式不正确：请使用从小到大的正整数，例如：1, 2, 4, 7。';
+      status.textContent = 'Enter increasing positive integers, such as 1, 2, 4, 7.';
+      status.dataset.error = 'true';
       return;
     }
-    state.reviewIntervals = parsed;
-    state.audioSpeed = Number($('#audioSpeed').value);
-    save();
-    render();
-    $('#intervalPreview').textContent = '已保存：' + intervalSummary();
+    const success = savePreferences({ reviewIntervals: parsed });
+    status.textContent = success ? `Saved · ${intervalSummary()}` : 'Could not save the review intervals.';
+    status.dataset.error = String(!success);
   };
+  $('#resetLearningSettings').onclick = () => {
+    const success = savePreferences({ reviewIntervals: [...defaultIntervals] });
+    $('#intervalInput').value = state.reviewIntervals.join(', ');
+    showPreferenceStatus('#intervalPreview', success);
+  };
+
   function downloadJson(payload, name) {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
@@ -2770,23 +3113,27 @@ if (!FEATURES.conversation) {
     }, 'notebook-backup-v3');
   }
   $('#downloadBackup').onclick = exportFullBackup;
-  $('#exportSyncBackup').onclick = exportFullBackup;
-  $('#restoreBackup').onclick = async () => {
-    const input = $('#backupFile'), file = input.files[0];
-    if (!file) { input.click(); return; }
+  $('#restoreBackup').onclick = () => {
+    const input = $('#backupFile');
+    input.value = '';
+    input.click();
+  };
+  $('#backupFile').onchange = async event => {
+    const input = event.currentTarget, file = input.files[0];
+    if (!file) return;
     if (syncPanelBusy || !engine || !syncInitialized) return;
     const instance = engine, scope = activeScope;
     syncPanelBusy = true;
     $('#restoreBackup').disabled = true;
     try {
-      if (file.size > 50 * 1024 * 1024) throw new Error('备份超过 50 MB，请先拆分或保留原文件');
+      if (file.size > 50 * 1024 * 1024) throw new Error('The backup exceeds 50 MB. Split it into smaller files or keep the original.');
       const payload = JSON.parse(await file.text());
       const scopes = [payload?.scope, payload?.sync?.scope, payload?.collectionsSync?.scope, payload?.state?.scope]
         .filter(value => typeof value === 'string' && value);
       const different = !scopes.length || scopes.some(value => normalizeScope(value) !== scope);
       const message = different
         ? '这份备份来自其他云端服务。读取后，你可以逐项确认是否添加为独立内容；不会覆盖现有内容。'
-        : '先读取并保留备份，再由你确认要使用的内容。不会自动上传，也不会覆盖正在编辑的草稿。';
+        : 'Raven will keep a copy of this backup so you can choose what to restore.';
       if (!await confirmAction(message, { title: '从文件恢复', confirmLabel: '读取备份' })) return;
       if (engine !== instance || activeScope !== scope) return;
       // 只有 active Collections 才拆分恢复。retired/recovery 客户端不承载当前
@@ -2817,13 +3164,12 @@ if (!FEATURES.conversation) {
       const added = result.added + (collectionsResult?.added || 0);
       $('#backupRestoreStatus').textContent = result.duplicate && (!collectionsResult || collectionsResult.duplicate)
         ? '这份备份已经保留，没有重复添加。'
-        : `备份已保留，${added ? `有${added}项需要确认` : '没有新增需要确认的内容'}。请在“备份与已删除内容”中查看。${result.drafts ? '草稿也已保留，可单独下载。' : ''}`;
+        : `Backup kept. ${added ? `${added} items need confirmation.` : 'No new items need confirmation.'} Open Backup history to review.${result.drafts ? ' Drafts can be downloaded separately.' : ''}`;
     } catch (error) {
-      $('#backupRestoreStatus').textContent = error instanceof SyntaxError ? '无法读取这份备份，请确认选择了本应用的备份文件。文件选择和现有内容已保留。' : '恢复未完成，请检查备份文件后重试。文件选择和现有内容已保留。';
+      $('#backupRestoreStatus').textContent = error instanceof SyntaxError ? '无法读取这份备份，请确认选择了本应用的备份文件。文件选择和现有内容已保留。' : 'Restore could not finish. Check the backup file and try again. Existing content is safe.';
       notify($('#backupRestoreStatus').textContent, 'error');
     } finally { syncPanelBusy = false; $('#restoreBackup').disabled = false; renderSyncPanel(); }
   };
-  $('#backupFile').onchange = () => { if ($('#backupFile').files.length) void $('#restoreBackup').onclick(); };
   $('#syncPanelFlush').onclick = () => pushAllToCloud({ announce: true });
 
   function legacySettingsPanel() {
@@ -2839,27 +3185,27 @@ if (!FEATURES.conversation) {
         { languages: [], groups: [], types: [], tags: [], decks: [] };
       return instance.settingsSources().map(source => {
       const lists = ['languages', 'groups', 'types', 'tags', 'decks'].map(key => {
-        const noun = { languages: '语言', groups: '旧分组', types: '类型', tags: '标签', decks: '收藏册' }[key];
+        const noun = { languages: 'languages', groups: 'groups', types: 'types', tags: 'tags', decks: 'decks' }[key];
         const rows = (source.settings[key] || []).map((item, index) => {
           const exists = (current[key] || []).find(value => value.id === item.id) || (current[key] || []).find(value => value.name === item.name);
           const invalid = typeof item.name !== 'string' || !item.name.trim() || key === 'languages' && item.name === '不限语言';
           const inputKey = `${source.id}:${key}:${index}`;
-          return `<div><label><input type="checkbox" data-legacy-kind="${key}" data-legacy-id="${esc(item.id)}" data-input-key="${esc(inputKey)}" ${exists || invalid ? 'disabled' : ''}>${noun}：<span data-archive-user-content>${esc(item.name ?? '无名称')}</span></label>${exists ? `<p>已存在“${esc(exists.name)}”，保留当前命名，不覆盖。</p>` : invalid ? '<p>原值已备份，请到资源设置手动创建有效名称。</p>' : ''}</div>`;
+          return `<div><label><input type="checkbox" data-legacy-kind="${key}" data-legacy-id="${esc(item.id)}" data-input-key="${esc(inputKey)}" ${exists || invalid ? 'disabled' : ''}>${noun}: <span data-archive-user-content>${esc(item.name ?? 'Unnamed')}</span></label>${exists ? `<p>已存在“${esc(exists.name)}”，保留当前命名，不覆盖。</p>` : invalid ? '<p>The original value is in the backup. Create a valid name in Resource settings.</p>' : ''}</div>`;
         }).join('');
         const removals = (source.removals?.[key] || []).map((item, index) => {
           const exists = (current[key] || []).find(value => value.id === item.id);
           const removable = exists && !source.asCopy;
           const inputKey = `${source.id}:remove:${key}:${index}`;
           const note = source.asCopy
-            ? '来自其他云端，只保留删除记录，不会删除当前配置。'
+            ? 'This removal record is from another cloud service. It is kept for reference.'
             : exists
-              ? '勾选后会按同一稳定 ID 显式移除；仍被资源引用时会安全停止。'
+              ? 'Select this to apply the removal by ID. Settings used by a resource will be kept.'
               : '当前同一 ID 已不存在，不需要再次移除。';
-          return `<div><label><input type="checkbox" data-legacy-remove-kind="${key}" data-legacy-remove-id="${esc(item.id)}" data-input-key="${esc(inputKey)}" ${removable ? '' : 'disabled'}>恢复移除${noun}：<span data-archive-user-content>${esc(item.name)}</span></label><p>${note}</p></div>`;
+          return `<div><label><input type="checkbox" data-legacy-remove-kind="${key}" data-legacy-remove-id="${esc(item.id)}" data-input-key="${esc(inputKey)}" ${removable ? '' : 'disabled'}>Apply the previous removal for ${noun}: <span data-archive-user-content>${esc(item.name)}</span></label><p>${note}</p></div>`;
         }).join('');
-        return `<h4>旧${noun}</h4>${rows || '<p>无待添加项</p>'}${removals}`;
+        return `<h4>Previous ${noun}</h4>${rows || '<p>Nothing to add</p>'}${removals}`;
       }).join('');
-        return `<details data-panel-key="${engineKey}:settings:${esc(source.id)}" data-settings-source="${esc(source.id)}" data-sync-engine="${engineKey}"><summary>${source.id === 'legacy' ? '找回本机的资源配置' : '找回备份中的资源配置'}</summary><p>会记录同名项目的 ID 映射，只添加勾选的缺失项目；删除命令必须单独勾选恢复。完成同步后，就可以用于恢复资源。</p>${lists}<button class="btn" type="button" data-sync-action="import-settings" data-sync-id="${esc(source.id)}">确认映射与所选项目</button></details>`;
+        return `<details data-panel-key="${engineKey}:settings:${esc(source.id)}" data-settings-source="${esc(source.id)}" data-sync-engine="${engineKey}"><summary>${source.id === 'legacy' ? 'Recover local resource settings' : 'Recover resource settings from backup'}</summary><p>Matching names are mapped to existing IDs. Select the missing items and removals to apply. Sync the settings before restoring resources.</p>${lists}<button class="btn" type="button" data-sync-action="import-settings" data-sync-id="${esc(source.id)}">Confirm mapping and selected items</button></details>`;
       });
     }).join('');
   }
@@ -2886,31 +3232,38 @@ if (!FEATURES.conversation) {
 
   function collectionsSyncRecoveryHtml() {
     const instance = collectionsSyncClient();
-    if (!instance) return '';
+    if (!instance) return { review: '', history: '', deleted: '' };
     const { candidates, conflicts, commands } = instance.details();
     const backup = instance.exportBackup();
     const label = value => esc(String(value?.data?.name || value?.name || value?.data?.title || value?.title || '未命名资源').slice(0, 100));
     const action = (name, id, text, disabled = false, entity = '') =>
-      `<button class="btn" type="button" data-sync-action="${name}" data-sync-id="${esc(id)}" ${entity ? `data-sync-entity="${esc(entity)}"` : ''} ${disabled ? 'disabled' : ''}>${text}</button>`;
-    const candidateRows = candidates.map(item => {
+      `<button class="doc-button ${name.startsWith('discard') ? 'doc-destructive' : 'doc-secondary'}" type="button" data-sync-action="${name}" data-sync-id="${esc(id)}" ${entity ? `data-sync-entity="${esc(entity)}"` : ''} ${disabled ? 'disabled' : ''}>${text}</button>`;
+    const recoveryCandidate = item => !!(item.sourceId || item.asCopy || backup.base[JSON.stringify([item.entity, item.entityId])]?.deleted);
+    const renderCandidate = item => {
       const remote = backup.base[JSON.stringify([item.entity, item.entityId])] || null;
       if (remote && !item.asCopy) {
-        return `<details data-panel-key="collections-candidate:${esc(item.id)}"><summary><span data-archive-user-content>${label(item)}</span> · 资源版本需要确认</summary><p>云端已有同一 ID 的资源。请选择保留云端版本，或在云端未删除时使用备份版本。</p><div class="settings-actions">${action('candidate-remote', item.id, '保持云端这份')}${action('candidate-local', item.id, '使用备份这份', remote.deleted)}</div></details>`;
+        return `<details data-panel-key="collections-candidate:${esc(item.id)}"><summary><span data-archive-user-content>${label(item)}</span> · Resource versions need confirmation</summary><p>The cloud already has a resource with this ID. Keep the cloud version or use the backup when the cloud version is active.</p><div class="settings-actions">${action('candidate-remote', item.id, '保持云端这份')}${action('candidate-local', item.id, '使用备份这份', remote.deleted)}</div></details>`;
       }
       const mapping = item.entity === 'resource' ? candidateResourceMapping(item, backup, instance) : null;
       const invalid = item.entity !== 'resource' || !mapping?.type || mapping.language_id === undefined;
-      return `<details data-panel-key="collections-candidate:${esc(item.id)}"><summary><span data-archive-user-content>${label(item)}</span> · 待恢复资源</summary><p>${item.asCopy ? '这份内容来自其他云端，确认后会使用新 ID 创建副本。' : '这份内容只在备份中，确认后会保留原 ID。'}</p>${invalid ? '<p class="small">请先在资源设置中补齐对应的 Type 与 Language，再恢复。</p>' : ''}<div class="settings-actions">${action('import', item.id, item.asCopy ? '添加为副本' : '恢复到同步', invalid)}${action('discard', item.id, '暂不使用')}</div></details>`;
-    }).join('');
+      return `<details data-panel-key="collections-candidate:${esc(item.id)}"><summary><span data-archive-user-content>${label(item)}</span> · Resource ready to restore</summary><p>${item.asCopy ? 'Confirm to create a copy from the other cloud account with a new ID.' : 'Confirm to restore this backup item with its original ID.'}</p>${invalid ? '<p class="small">Set up the matching type and language in Resource settings, then restore.</p>' : ''}<div class="settings-actions">${action('import', item.id, item.asCopy ? '添加为副本' : '恢复到同步', invalid)}${action('discard', item.id, '暂不使用')}</div></details>`;
+    };
+    const candidateRows = candidates.filter(item => !recoveryCandidate(item)).map(renderCandidate).join('');
+    const backupRows = candidates.filter(recoveryCandidate).map(renderCandidate).join('');
     const conflictRows = conflicts.map(item =>
-      `<details data-panel-key="collections-conflict:${esc(item.id)}"><summary><span data-archive-user-content>${label(item.local || item.remote)}</span> · 资源冲突</summary><p>本机修改和云端版本发生冲突。云端已删除时不能通过冲突处理隐式恢复。</p><div class="settings-actions">${action('remote', item.id, '保持云端这份')}${action('local', item.id, '使用本机修改', item.remote?.deleted)}</div></details>`).join('');
+      `<details data-panel-key="collections-conflict:${esc(item.id)}"><summary><span data-archive-user-content>${label(item.local || item.remote)}</span> · Resource conflict</summary><p>Local changes conflict with the cloud version. Use recovery to restore a deleted cloud item.</p><div class="settings-actions">${action('remote', item.id, '保持云端这份')}${action('local', item.id, '使用本机修改', item.remote?.deleted)}</div></details>`).join('');
     const tombstones = Object.values(backup.base).filter(item => item.entity === 'resource' && item.deleted &&
       !instance.view('resource').some(row => row.id === item.id && !row._syncCandidate));
     const tombstoneRows = tombstones.map(item =>
-      `<details data-panel-key="collections-deleted:${esc(item.id)}"><summary>已删除资源 · <span data-archive-user-content>${label(item)}</span></summary><p>恢复会沿用原 Resource ID、Type、Tags 与 Decks 关联。</p>${action('restore', item.id, '恢复这份资源', backup.epochChanged || conflicts.some(conflict => conflict.entityId === item.id), 'resource')}</details>`).join('');
+      `<details data-panel-key="collections-deleted:${esc(item.id)}"><summary>Deleted resource · <span data-archive-user-content>${label(item)}</span></summary><p>Restoring keeps the original resource ID, type, tags, and decks.</p>${action('restore', item.id, '恢复这份资源', backup.epochChanged || conflicts.some(conflict => conflict.entityId === item.id), 'resource')}</details>`).join('');
     const commandRows = (commands || []).filter(item => item.paused).map(item =>
-      `<details data-panel-key="collections-command:${esc(item.token)}"><summary>批量操作已暂停 · ${esc(item.command?.command || 'Collections')}</summary><p>${esc(item.failure?.message || '关联配置或远端状态已变化。')} 修正后可以重试；放弃只移除这条本机命令，不会删除资源。</p><div class="settings-actions">${action('retry-command', item.token, '重试命令')}${action('discard-command', item.token, '放弃命令')}</div></details>`).join('');
-    if (!candidateRows && !conflictRows && !tombstoneRows && !commandRows) return '';
-    return `<details class="sync-recovery" data-panel-key="collections-recovery" data-sync-engine="collections"><summary>Collections 恢复与冲突${candidates.length + conflicts.length ? ` · ${candidates.length + conflicts.length} 项待确认` : ''}</summary>${candidateRows}${conflictRows}${commandRows}${tombstoneRows}</details>`;
+      `<details data-panel-key="collections-command:${esc(item.token)}"><summary>Bulk action paused · ${esc(item.command?.command || 'Collections')}</summary><p>${esc(englishErrorMessage(item.failure?.message, 'Related settings or cloud data changed.'))} Make the correction and retry. Discarding removes the queued action only.</p><div class="settings-actions">${action('retry-command', item.token, 'Retry action')}${action('discard-command', item.token, 'Discard action')}</div></details>`).join('');
+    const review = candidateRows + conflictRows + commandRows;
+    return {
+      review: review ? `<details data-panel-key="collections-recovery" data-sync-engine="collections"><summary>Collections recovery and conflicts</summary>${review}</details>` : '',
+      history: backupRows ? `<div data-sync-engine="collections">${backupRows}</div>` : '',
+      deleted: tombstoneRows ? `<div data-sync-engine="collections">${tombstoneRows}</div>` : '',
+    };
   }
 
   function renderSyncPanel() {
@@ -2918,29 +3271,31 @@ if (!FEATURES.conversation) {
     if (!engine || syncPanelBusy) return;
     const { candidates, conflicts } = engine.details();
     const backup = engine.exportBackup();
-    const name = data => String(data?.name || data?.title || data?.text || '未命名内容').slice(0, 100);
+    const name = data => String(data?.name || data?.title || data?.text || 'Untitled item').slice(0, 100);
     const savedTime = value => {
       const data = value?.data || value;
       const raw = data?.updated_at || data?.updatedAt || value?.timestamps?.updated_at || value?.timestamps?.updatedAt ||
         data?.created_at || data?.createdAt || value?.timestamps?.created_at || value?.timestamps?.createdAt;
       const time = raw ? new Date(raw) : null;
-      return time && Number.isFinite(time.getTime()) ? new Intl.DateTimeFormat(state.displayLanguage === 'en' ? 'en-US' : 'zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(time) : '未记录';
+      return time && Number.isFinite(time.getTime()) ? new Intl.DateTimeFormat(state.displayLanguage === 'en' ? 'en-US' : 'zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(time) : 'Not recorded';
     };
     const info = value => {
-      if (!value) return '<p class="small">未找到这份内容</p>';
+      if (!value) return '<p class="small">This content could not be found</p>';
       const data = value.data || value;
       const text = [data.description, data.topic, data.sentence, data.meaning, data.note, data.html ? archivePlainText(data.html) : ''].filter(value => typeof value === 'string' && value.trim()).join(' · ');
       const summary = text.length > 240 ? text.slice(0, 240) + '…' : text;
-      return `<div class="sync-preview"><strong data-archive-user-content>${esc(name(data))}</strong><p class="small">保存时间：${esc(savedTime(value))}${value.deleted ? ' · 已删除' : ''}</p>${summary ? `<p data-archive-user-content>${esc(summary)}</p>` : '<p class="small">暂无文字摘要</p>'}</div>`;
+      return `<div class="sync-preview"><strong data-archive-user-content>${esc(name(data))}</strong><p class="small">Saved: ${esc(savedTime(value))}${value.deleted ? ' · Deleted' : ''}</p>${summary ? `<p data-archive-user-content>${esc(summary)}</p>` : '<p class="small">No text summary available</p>'}</div>`;
     };
     const confirmed = backup.base[JSON.stringify(['settings', 'resources'])];
     const config = confirmed && !confirmed.deleted ? confirmed.data : { languages: [], groups: [], types: [] };
     const configPending = !backup.ready || backup.queue.some(entry => entry.entity === 'settings');
     const panel = $('#syncPanelDetails');
-    const focusedKey = panel.contains(document.activeElement) ? document.activeElement.dataset.inputKey : null;
+    const activeElement = panel.contains(document.activeElement) ? document.activeElement : null;
+    const focusedKey = activeElement?.dataset.inputKey;
+    const focusedDisclosure = activeElement?.matches('summary') ? activeElement.parentElement.dataset.panelKey : null;
     const inputs = new Map([...panel.querySelectorAll('[data-input-key]')].map(input => [input.dataset.inputKey, { value: input.value, checked: input.checked, label: input.selectedOptions?.[0]?.textContent }]));
     const expanded = new Set([...panel.querySelectorAll('details[open][data-panel-key]')].map(item => item.dataset.panelKey));
-    const button = (action, id, label, disabled = false) => `<button class="btn" data-sync-action="${action}" data-sync-id="${esc(id)}" type="button" ${disabled ? 'disabled' : ''}>${label}</button>`;
+    const button = (action, id, label, disabled = false) => `<button class="doc-button ${action === 'discard' ? 'doc-destructive' : 'doc-secondary'}" data-sync-action="${action}" data-sync-id="${esc(id)}" type="button" ${disabled ? 'disabled' : ''}>${label}</button>`;
     const renderCandidate = item => {
       const remote = backup.base[JSON.stringify([item.entity, item.entityId])] || null;
       const localLabel = item.sourceId ? '备份中的内容' : '本机这份';
@@ -2956,42 +3311,78 @@ if (!FEATURES.conversation) {
         const mapping = item.entity === 'resource' ? candidateResourceMapping(item, backup) : null;
         const unmatched = mapping && (!mapping.type || mapping.language_id === undefined || inputs.has(`${item.id}:type`) || inputs.has(`${item.id}:language`));
         const add = button('import', item.id, item.asCopy ? '添加为独立内容' : '添加到同步', !backup.ready || item.entity === 'settings' || item.entity === 'resource' && configPending);
-        content += `<p>${item.sourceId ? (item.asCopy ? '来自其他云端的备份，添加后会作为独立内容保存。' : '仅在这份备份中找到，确认后才会添加。') : '仅在这台设备找到'}</p>`;
+        content += `<p>${item.sourceId ? (item.asCopy ? 'This backup is from another cloud account. Adding it creates a separate item.' : 'This item appears only in the backup. Confirm to add it.') : 'Found only on this device'}</p>`;
         if (unmatched) {
-          content += `<details class="sync-recovery" data-panel-key="mapping:${esc(item.id)}"><summary>高级恢复</summary><p>请确认这份内容使用的类型和语言，再添加到同步。</p><label>类型<select data-candidate-type data-input-key="${esc(item.id)}:type"><option value="">请选择类型</option>${(config.types || []).map(type => `<option value="${esc(type.id)}" ${mapping.type === type.id ? 'selected' : ''}>${esc(type.name)}</option>`).join('')}</select></label><label>语言<select data-candidate-language data-input-key="${esc(item.id)}:language"><option value="">请选择语言</option><option value="__any__" ${mapping.language_id === null ? 'selected' : ''}>不限语言</option>${(config.languages || []).map(language => `<option value="${esc(language.id)}" ${mapping.language_id === language.id ? 'selected' : ''}>${esc(language.name)}</option>`).join('')}</select></label><div class="settings-actions">${button('configure', item.id, '添加语言或类型')}${add}</div></details>`;
+          content += `<details class="sync-recovery" data-panel-key="mapping:${esc(item.id)}"><summary>高级恢复</summary><p>请确认这份内容使用的类型和语言，再添加到同步。</p><label>类型<select data-candidate-type data-input-key="${esc(item.id)}:type"><option value="">请选择类型</option>${(config.types || []).map(type => `<option value="${esc(type.id)}" ${mapping.type === type.id ? 'selected' : ''}>${esc(resourceConfigLabel('type', type))}</option>`).join('')}</select></label><label>语言<select data-candidate-language data-input-key="${esc(item.id)}:language"><option value="">请选择语言</option><option value="__any__" ${mapping.language_id === null ? 'selected' : ''}>不限语言</option>${(config.languages || []).map(language => `<option value="${esc(language.id)}" ${mapping.language_id === language.id ? 'selected' : ''}>${esc(language.name)}</option>`).join('')}</select></label><div class="settings-actions">${button('configure', item.id, '添加语言或类型')}${add}</div></details>`;
         } else content += `<div class="settings-actions">${add}</div>`;
-        if (!backup.ready) content += '<p class="small">请先连接云端，确认没有重复内容后再添加。</p>';
-        else if (item.entity === 'resource' && configPending) content += '<p class="small">请先同步语言和类型，再添加这份内容。</p>';
+        if (!backup.ready) content += '<p class="small">Connect to the cloud and check for duplicates before adding this item.</p>';
+        else if (item.entity === 'resource' && configPending) content += '<p class="small">Sync languages and types before adding this item.</p>';
         content += button('discard', item.id, '暂不使用');
       }
-      return `<details data-panel-key="candidate:${esc(item.id)}" data-candidate-id="${esc(item.id)}"><summary><span data-archive-user-content>${esc(name(item.data))}</span> · 需要确认</summary>${content}</details>`;
+      return `<details data-panel-key="candidate:${esc(item.id)}" data-candidate-id="${esc(item.id)}"><summary><span data-archive-user-content>${esc(name(item.data))}</span> · Needs confirmation</summary>${content}</details>`;
     };
     const recoveryCandidate = item => !!(item.sourceId || item.asCopy || backup.base[JSON.stringify([item.entity, item.entityId])]?.deleted);
     const candidatesHtml = candidates.filter(item => !recoveryCandidate(item)).map(renderCandidate).join('');
     const backupCandidates = candidates.filter(recoveryCandidate).map(renderCandidate).join('');
-    const conflictsHtml = conflicts.map(item => `<details data-panel-key="conflict:${esc(item.id)}"><summary><span data-archive-user-content>${esc(name(item.local?.data || item.remote?.data))}</span> · 需要确认</summary><h4>本机这份</h4>${info(item.local)}<h4>云端这份</h4>${info(item.remote)}<div class="settings-actions">${button('remote', item.id, '保持云端这份')}${button('local', item.id, '使用本机这份', item.remote?.deleted || backup.conflicts[item.id]?.paused || backup.conflicts[item.id]?.epoch !== backup.epoch)}</div>${item.remote?.deleted ? '<p>云端已删除，不会自动恢复。可先保持删除，再到“备份与已删除内容”找回；建议先下载完整备份。</p>' : ''}</details>`).join('');
+    const conflictsHtml = conflicts.map(item => {
+      const isSettings = item.entity === 'settings';
+      const title = isSettings ? 'Resource settings conflict' : name(item.local?.data || item.remote?.data);
+      const settingsFields = [['types', 'Resource types'], ['tags', 'Tags'], ['languages', 'Languages'], ['decks', 'Decks'], ['groups', 'Legacy topics']];
+      const changedFields = settingsFields.filter(([key]) =>
+        JSON.stringify(item.local?.data?.[key] ?? []) !== JSON.stringify(item.remote?.data?.[key] ?? []));
+      const orderChanged = JSON.stringify(item.local?.data?.manual_order || {}) !== JSON.stringify(item.remote?.data?.manual_order || {});
+      const preview = version => {
+        if (!isSettings || !version || version.deleted) return info(version);
+        const ordering = orderChanged ? `<p>Manual order · ${Object.entries(version.data?.manual_order || {}).map(([scope, ids]) =>
+          `${esc(scope === 'desk' ? 'Collection Desk' : scope === 'unsorted' ? 'Unsorted' : resourceDeck(scope.slice(5)).name)} (${ids.length})`).join(', ') || 'No manual order saved.'}</p>` : '';
+        if (!changedFields.length) return ordering || '<p class="small">No differences in the listed categories.</p>';
+        return `<ul>${changedFields.map(([key, label]) => {
+          const items = (version.data?.[key] || []).map(entry => resourceConfigLabel(key === 'types' ? 'type' : key === 'languages' ? 'language' : key, entry) || entry.id);
+          return `<li>${label} · <span data-archive-user-content>${items.length ? esc(items.join(', ')) : 'None'}</span></li>`;
+        }).join('')}</ul>${ordering}`;
+      };
+      const localDisabled = item.remote?.deleted || backup.conflicts[item.id]?.paused || backup.conflicts[item.id]?.epoch !== backup.epoch;
+      return `<details data-panel-key="conflict:${esc(item.id)}"><summary><span data-archive-user-content>${esc(title)}</span>${isSettings ? '' : ' · Sync conflict'}</summary>${isSettings ? '<p>Resource categories saved on this device differ from the cloud version. Review both versions before choosing which to keep.</p>' : ''}<h4>On this device</h4>${preview(item.local)}<h4>In the cloud</h4>${preview(item.remote)}<div class="settings-actions">${button('remote', item.id, 'Keep cloud version')}${button('local', item.id, 'Apply local changes', localDisabled)}</div>${item.remote?.deleted ? '<p>The cloud version was deleted. Keep it deleted to continue, or use Deleted content to recover it.</p>' : ''}</details>`;
+    }).join('');
     const tombstones = Object.values(backup.base).filter(item => item.deleted &&
       !engine.view(item.entity).some(row => row.id === item.id && !row._syncCandidate));
-    const tombstonesHtml = tombstones.map(item => `<details data-panel-key="deleted:${esc(item.entity)}:${esc(item.id)}"><summary>已删除 · <span data-archive-user-content>${esc(name(item.data))}</span></summary>${info(item)}<button class="btn" type="button" data-sync-action="restore" data-sync-id="${esc(item.id)}" data-sync-entity="${esc(item.entity)}" ${backup.epochChanged || conflicts.some(conflict => conflict.entity === item.entity && conflict.entityId === item.id) ? 'disabled' : ''}>恢复这份内容</button></details>`).join('');
-    const preserved = (backup.stagedBackups || []).map((item, index) => `<details data-panel-key="backup:${esc(item.id)}"><summary>保留的备份 ${index + 1}</summary>${button('export-backup', item.id, '下载原备份')}${item.drafts.length ? `<p>保留了 ${item.drafts.length} 份草稿，不会覆盖正在编辑的内容。</p>${button('export-drafts', item.id, '下载保留的草稿')}` : ''}</details>`).join('');
-    const older = Object.values(backup.preservedCandidates || {}).map((item, index) => `<details data-panel-key="preserved:${index}"><summary>保留的旧版本 · <span data-archive-user-content>${esc(name(item.data))}</span></summary>${info(item)}${button('export-preserved', String(index), '下载这份备份')}</details>`).join('');
+    const tombstonesHtml = tombstones.map(item => `<details data-panel-key="deleted:${esc(item.entity)}:${esc(item.id)}"><summary>Deleted · <span data-archive-user-content>${esc(name(item.data))}</span></summary>${info(item)}<button class="btn" type="button" data-sync-action="restore" data-sync-id="${esc(item.id)}" data-sync-entity="${esc(item.entity)}" ${backup.epochChanged || conflicts.some(conflict => conflict.entity === item.entity && conflict.entityId === item.id) ? 'disabled' : ''}>恢复这份内容</button></details>`).join('');
+    const preserved = (backup.stagedBackups || []).map((item, index) => `<details data-panel-key="backup:${esc(item.id)}"><summary>Preserved backup ${index + 1}</summary>${button('export-backup', item.id, '下载原备份')}${item.drafts.length ? `<p>Kept ${item.drafts.length} drafts. Current edits are safe.</p>${button('export-drafts', item.id, '下载保留的草稿')}` : ''}</details>`).join('');
+    const older = Object.values(backup.preservedCandidates || {}).map((item, index) => `<details data-panel-key="preserved:${index}"><summary>Preserved version · <span data-archive-user-content>${esc(name(item.data))}</span></summary>${info(item)}${button('export-preserved', String(index), '下载这份备份')}</details>`).join('');
     const epochRecovery = combinedSyncStatus()?.epochChanged
-      ? `<details class="sync-recovery" data-panel-key="epoch-recovery" open><summary>云端同步世代已变化</summary><p>先下载完整备份，再明确接受新的云端基线。旧队列会保留在备份中，不会静默重放。</p><button class="btn danger" type="button" data-sync-action="resolve-epoch" data-sync-engine="all">下载备份并接受新基线</button></details>`
+      ? `<details class="sync-recovery" data-panel-key="epoch-recovery" open><summary>The cloud sync baseline changed</summary><p>Download the full backup before accepting the new cloud baseline. The backup preserves the old sync queue.</p><button class="btn danger" type="button" data-sync-action="resolve-epoch" data-sync-engine="all">Download backup and accept new baseline</button></details>`
       : '';
-    panel.innerHTML = epochRecovery + candidatesHtml + conflictsHtml + collectionsSyncRecoveryHtml() + `<details class="sync-recovery" data-panel-key="recovery"><summary>备份与已删除内容${backupCandidates ? ' · 有内容需要确认' : ''}</summary><p>旧版本和已删除内容在这里查看。保存时间仅供参考，不一定是实际编辑时间。</p>${backupCandidates}${legacySettingsPanel()}${tombstonesHtml}${preserved}${older}<details data-panel-key="recovery-download"><summary>完整恢复资料</summary><p>包含保留的原始内容和同步记录，仅供下载，不会改动现有内容。</p>${button('export-recovery', '', '下载完整备份')}</details></details>`;
+    const collections = collectionsSyncRecoveryHtml();
+    const review = epochRecovery + candidatesHtml + conflictsHtml + collections.review;
+    const history = backupCandidates + collections.history + legacySettingsPanel() + preserved + older;
+    let localBackup = null;
+    try { localBackup = JSON.parse(localStorage.getItem(backupKey)); } catch {}
+    const latest = localBackup?.savedAt ? savedTime({ updated_at: localBackup.savedAt }) : '';
+    const row = (heading, description, content, id = '') =>
+      `<section class="settings-row" ${id ? `id="${id}" tabindex="-1"` : ''}><div><h3>${heading}</h3><p>${description}</p></div><div class="settings-recovery-body">${content}</div></section>`;
+    panel.innerHTML =
+      (review ? row('Sync review', 'Review conflicts and changes that need confirmation.', review, 'syncReviewSection') : '') +
+      row('Backup history', latest ? `Last automatic backup: ${esc(latest)}` : 'Raven keeps the latest automatic backup locally.',
+        `<details data-panel-key="recovery"><summary>View backup history${backupCandidates || collections.history ? ' · Items need confirmation' : ''}</summary>${history || '<p>No imported backups or preserved versions.</p>'}</details>`) +
+      row('Deleted content', 'Review deleted items and restore eligible versions.',
+        `<details data-panel-key="deleted-content"><summary>View deleted content</summary>${tombstonesHtml || collections.deleted ? tombstonesHtml + collections.deleted : '<p>No deleted content to recover.</p>'}</details>`);
     for (const input of panel.querySelectorAll('[data-input-key]')) {
       const previous = inputs.get(input.dataset.inputKey);
       if (!previous) continue;
       if (input.tagName === 'SELECT' && ![...input.options].some(option => option.value === previous.value)) {
-        const option = new Option(`${previous.label || '原选择'}（暂不可用）`, previous.value);
+        const option = new Option(`${previous.label || 'Previous selection'} (currently unavailable)`, previous.value);
         option.disabled = true;
         input.add(option);
       }
       input.value = previous.value;
       if (input.type === 'checkbox') input.checked = previous.checked;
     }
-    for (const details of panel.querySelectorAll('details[data-panel-key]')) details.open = expanded.has(details.dataset.panelKey);
+    for (const details of panel.querySelectorAll('details[data-panel-key]')) {
+      details.open = expanded.has(details.dataset.panelKey) || (details.open && !panel.dataset.rendered);
+    }
+    panel.dataset.rendered = 'true';
     if (focusedKey) [...panel.querySelectorAll('[data-input-key]')].find(input => input.dataset.inputKey === focusedKey)?.focus({ preventScroll: true });
+    else if (focusedDisclosure) panel.querySelector(`[data-panel-key="${CSS.escape(focusedDisclosure)}"] > summary`)?.focus({ preventScroll: true });
   }
 
   $('#syncPanelDetails').onclick = async event => {
@@ -3015,7 +3406,6 @@ if (!FEATURES.conversation) {
     const instance = engineKey === 'collections' ? collectionsSyncClient() : engine, scope = activeScope;
     if (!instance) return;
     const candidate = instance.details().candidates.find(item => item.id === id);
-    if (action === 'export-recovery') { exportFullBackup(); return; }
     if (action === 'export-preserved') {
       const item = Object.values(instance.exportBackup().preservedCandidates || {})[Number(id)];
       if (item) downloadJson({ version: 2, scope: activeScope, sync: { base: {}, queue: [], candidates: { [id]: item } } }, 'notebook-preserved-content');
@@ -3029,11 +3419,8 @@ if (!FEATURES.conversation) {
     if (action === 'configure') {
       await activateView('resource-settings');
       const language = candidate?.data.legacy_language || candidate?.data.language;
-      if (language && language !== '不限语言' && !$('#newResourceLanguage').value) {
-        $('#newResourceLanguage').value = language;
-        settingsDirtyRows.add($('#addResourceLanguageForm'));
-      }
-      $('#newResourceLanguage').focus();
+      selectTaxonomyTab('language');
+      openResourceConfig('language', null, language && language !== '不限语言' ? language : '');
       return;
     }
     let mapping, selection;
@@ -3046,10 +3433,10 @@ if (!FEATURES.conversation) {
         const row = button.closest('[data-candidate-id]');
         const typeInput = row?.querySelector('[data-candidate-type]'), languageInput = row?.querySelector('[data-candidate-language]');
         if (typeInput || languageInput) {
-          if (!typeInput?.value || !languageInput?.value) return notify('请在高级恢复中选择类型和语言。当前选择已保留。', 'error');
+          if (!typeInput?.value || !languageInput?.value) return notify('Choose a type and language in Advanced recovery. Your selection is still here.', 'error');
           mapping = { type: typeInput.value, language_id: languageInput.value === '__any__' ? null : languageInput.value };
         }
-        if (!mapping.type || mapping.language_id === undefined) return notify('暂时找不到对应的类型或语言，请在高级恢复中选择。', 'error');
+        if (!mapping.type || mapping.language_id === undefined) return notify('Choose an available type and language in Advanced recovery.', 'error');
       }
     }
     if (action === 'import-settings') {
@@ -3063,15 +3450,18 @@ if (!FEATURES.conversation) {
         selection.removals[input.dataset.legacyRemoveKind].push(input.dataset.legacyRemoveId);
       }
     }
+    const settingsConflict = action === 'local' && instance.details().conflicts.some(item => item.id === id && item.entity === 'settings');
     const messages = {
       import: candidate?.asCopy ? '将这份备份添加为独立内容？不会覆盖现有内容。' : '将这份内容添加到同步，在其他设备也能使用？',
-      'import-settings': '记录同名配置映射，并应用勾选的新增或删除项？仍被资源引用的删除会安全停止。',
+      'import-settings': 'Map matching names and apply the selected additions and removals? Settings used by resources will be kept.',
       discard: '暂不使用这份内容？不会删除云端内容，原备份仍保留。',
-      'candidate-remote': '保持云端这份？本机的旧版本会保留在备份中。',
-      'candidate-local': `${candidate?.sourceId ? '使用备份中的这份内容' : '使用本机这份内容'}更新云端？不会添加重复内容，也不会恢复已删除内容。`,
-      remote: '保持云端这份，并放弃这次未同步的本机修改？建议先下载完整备份。',
-      local: '使用本机这份修改更新云端？只更新改过的内容，不会恢复已删除内容。',
-      restore: '恢复这份已删除的内容，并同步到其他设备？'
+      'candidate-remote': 'Keep the cloud version? The previous local version will be kept in the backup.',
+      'candidate-local': `${candidate?.sourceId ? 'Use this backup version' : 'Use this local version'} to update the cloud? Duplicate items and deleted content will stay as they are.`,
+      remote: 'Keep the cloud version and discard unsynced local changes? Download a full backup first if needed.',
+      local: settingsConflict
+        ? 'Apply the categories from this device? The cloud lists for the affected categories will be replaced. Download a full backup first if needed.'
+        : 'Apply these local changes to the cloud version? The update applies only to edited fields.',
+      restore: 'Restore this deleted item and sync it to other devices?'
     };
     if (action === 'retry-command' || action === 'discard-command') {
       const confirmed = await confirmAction(action === 'retry-command'
@@ -3082,7 +3472,7 @@ if (!FEATURES.conversation) {
       });
       if (!confirmed) return;
       const saved = await commitSync(client => action === 'retry-command' ? client.retryCommand(id) : client.discardCommand(id), instance);
-      if (saved && action === 'retry-command') scheduleSyncFlush(instance);
+      if (saved && action === 'retry-command') scheduleSyncFlush();
       return;
     }
     if (!messages[action]) return;
@@ -3097,7 +3487,7 @@ if (!FEATURES.conversation) {
         if (action === 'import') {
           const current = client.details().candidates.find(item => item.id === id);
           if (!current || !current.asCopy && client.exportBackup().base[JSON.stringify([current.entity, current.entityId])]) {
-            throw new Error('内容已变化，请重新确认');
+            throw new Error('The content changed. Review it again.');
           }
           return client.importCandidate(id, mapping);
         }
@@ -3122,27 +3512,67 @@ if (!FEATURES.conversation) {
 
   function renderReviewList() {
     const cards = reviewCards();
-    $('#reviewStep').textContent = cards.length
-      ? `共 ${cards.length} 张词卡。点击词卡查看原句、释义和复习状态。`
-      : '没有符合筛选条件的词卡。';
-    $('#reviewList').innerHTML = cards.length ? cards.map(item => `
-      <article class="review-list-item" data-review-id="${esc(item.id)}">
-        <button class="review-list-front" type="button" data-review-toggle aria-expanded="false" aria-controls="review-answer-${esc(item.id)}">${esc(item.text)} <span class="small">${languageName(item.language || 'nl')}</span><span class="front-sentence">${esc(item.sentence || '未保存原句')}</span></button>
-        <div class="review-list-answer" id="review-answer-${esc(item.id)}">
-          <div><strong>原句：</strong>${esc(item.sentence || '未保存原句')}</div>
-          <div><strong>释义：</strong>${esc(item.meaning || '未添加释义')}</div>
-          ${item.note ? `<div><strong>备注：</strong>${esc(item.note)}</div>` : ''}
-          <div><strong>复习：</strong>${overdueDays(item) ? `逾期 ${overdueDays(item)} 天` : due(item) ? '今日到期' : '下次 ' + date(reviewDateOf(item))} · 阶段 ${Number(item.level) || 0}</div>
-          <div class="review-history"><span>上次：${lastReviewedAt(item) ? date(lastReviewedAt(item)) : '尚未复习'}</span><span>记录：${reviewLogFor(item).length} 次</span></div>
+    const list = $('#reviewList');
+    const expanded = new Set([...list.querySelectorAll('[data-review-toggle][aria-expanded="true"]')]
+      .map(button => button.closest('[data-review-id]').dataset.reviewId));
+    const active = document.activeElement;
+    const activeId = list.contains(active) ? active.closest('[data-review-id]')?.dataset.reviewId : null;
+    const activeControl = active?.matches('[data-review-speak]') ? '[data-review-speak]'
+      : active?.closest('.flashcard-menu') ? 'summary' : '[data-review-toggle]';
+    $('#reviewStep').textContent = cards.length;
+    list.dataset.layout = state.flashcardLayout;
+    for (const button of document.querySelectorAll('[data-flashcard-layout]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.flashcardLayout === state.flashcardLayout));
+    }
+    list.innerHTML = cards.length ? cards.map(item => {
+      const id = esc(item.id);
+      const isOpen = expanded.has(String(item.id));
+      return `<article class="flashcard" data-review-id="${id}" data-paper-size="small">
+        <div class="flashcard-language">${languageName(item.language || 'nl')}</div>
+        <details class="flashcard-menu">
+          <summary class="doc-button doc-ghost doc-icon-button" aria-label="Flashcard actions">${toolbarIcon('ellipsis')}</summary>
+          <div class="archive-menu-actions">
+            <button class="doc-button doc-ghost" type="button" data-review-edit="${id}">${toolbarIcon('pencil')}Edit</button>
+            <button class="doc-button doc-destructive" type="button" data-review-delete="${id}">${toolbarIcon('trash')}Delete</button>
+          </div>
+        </details>
+        <button class="flashcard-body" type="button" data-review-toggle aria-expanded="${isOpen}" aria-controls="review-answer-${id}">
+          <strong lang="${contentLanguage(item.text, item.language)}" data-user-content${[...String(item.text || '')].length > 19 ? ' class="flashcard-long"' : ''}>${esc(item.text)}</strong>
+          <span lang="${contentLanguage(item.sentence || '', item.language)}" data-user-content>${esc(item.sentence || 'No original sentence saved')}</span>
+        </button>
+        <div class="flashcard-answer" id="review-answer-${id}" ${isOpen ? '' : 'hidden'}>
+          <span lang="${contentLanguage(item.meaning || '')}" data-user-content>${esc(item.meaning || 'No definition added')}</span>
+          ${item.note ? `<span data-user-content>${esc(item.note)}</span>` : ''}
         </div>
-        <div class="review-list-actions">
-          <button class="btn" type="button" data-review-speak="${esc(item.id)}">朗读原句</button>
-          <button class="btn" type="button" data-review-edit="${esc(item.id)}">编辑</button>
-          <button class="btn danger" type="button" data-review-delete="${esc(item.id)}">删除</button>
+        <div class="flashcard-foot">
+          <button class="doc-button doc-ghost doc-icon-button" type="button" data-review-speak="${id}" aria-label="Read original sentence" title="Read original sentence" ${item.sentence ? '' : 'disabled'}>${toolbarIcon('volume-2')}</button>
         </div>
-      </article>
-    `).join('') : '<div class="empty">词卡列表为空。</div>';
+      </article>`;
+    }).join('') : '<p class="empty">No matching flashcards.</p>';
+    if (activeId) [...list.children].find(card => card.dataset.reviewId === activeId)?.querySelector(activeControl)?.focus({ preventScroll: true });
   }
+
+  document.querySelectorAll('[data-flashcard-layout]').forEach(button => {
+    button.onclick = () => {
+      state.flashcardLayout = button.dataset.flashcardLayout;
+      save();
+      renderReviewList();
+    };
+  });
+  document.addEventListener('click', event => {
+    for (const menu of document.querySelectorAll('.flashcard-menu[open]')) {
+      if (!menu.contains(event.target)) menu.open = false;
+    }
+  });
+  paperLayout($('#reviewList'), 14);
+  $('#reviewList').addEventListener('keydown', event => {
+    const menu = event.target.closest('.flashcard-menu[open]');
+    if (event.key === 'Escape' && menu) {
+      event.preventDefault();
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    }
+  });
 
   function openReviewPage(updateRoute = true) {
     document.body.dataset.activeView = 'cards';
@@ -3171,8 +3601,8 @@ if (!FEATURES.conversation) {
     reviewEditOriginal = item ? structuredClone(item) : null;
     $('#reviewCardForm').reset();
     $('#reviewCardDialogTitle').textContent = item ? '编辑词卡' : '添加词卡';
-    $('#reviewCardDialogDescription').textContent = item ? '修改内容后保存，原有复习阶段和时间不会改变。' : '直接创建一张词卡，并安排到今日复习。';
-    $('#saveReviewCard').textContent = item ? '保存修改' : '添加到今日复习';
+    $('#reviewCardDialogDescription').textContent = item ? 'Update this flashcard’s details.' : 'Create a flashcard for a word or expression.';
+    $('#saveReviewCard').textContent = item ? 'Save changes' : 'Add flashcard';
     $('#reviewCardLanguage').value = item?.language || (['en', 'nl', 'ja'].includes(state.cardLanguage) ? state.cardLanguage : 'en');
     $('#reviewCardText').value = item?.text || '';
     $('#reviewCardSentence').value = item?.sentence || '';
@@ -3192,7 +3622,7 @@ if (!FEATURES.conversation) {
     if (!text) { $('#reviewCardText').focus(); return; }
     const language = $('#reviewCardLanguage').value;
     const existing = editingReviewCardId ? state.items.find(item => String(item.id) === editingReviewCardId) : null;
-    if (editingReviewCardId && !existing) return notify('该词卡已删除或缺失，请先处理同步状态；不会自动创建替代记录。', 'error');
+    if (editingReviewCardId && !existing) return notify('This flashcard was deleted or is missing. Check the Sync panel.', 'error');
     const card = existing ? { ...existing } : {
       id: crypto.randomUUID(), level: 0,
       next_review: new Date().toISOString(), created_at: new Date().toISOString(),
@@ -3219,13 +3649,14 @@ if (!FEATURES.conversation) {
     if (!item) return;
     const editButton = event.target.closest('[data-review-edit]');
     if (editButton) {
+      editButton.closest('details').open = false;
       openReviewCardDialog(item);
       return;
     }
     const deleteButton = event.target.closest('[data-review-delete]');
     if (deleteButton) {
       if (!editableSyncRecord('card', item.id, item)) return;
-      if (!await confirmAction(`删除词卡“${item.text}”？此操作也会从云端删除。`, { title: '删除词卡', confirmLabel: '删除' })) return;
+      if (!await confirmAction(`Delete flashcard “${item.text}” from this device and the cloud?`, { title: '删除词卡', confirmLabel: '删除' })) return;
       snapshotBackup('before-delete-card');
       if (!await deleteFromCloud(item.id)) return;
       editor.querySelectorAll(`[data-item="${CSS.escape(String(item.id))}"]`).forEach(node => node.replaceWith(...node.childNodes));
@@ -3241,8 +3672,7 @@ if (!FEATURES.conversation) {
     if (!toggleButton) return;
     const revealing = toggleButton.getAttribute('aria-expanded') !== 'true';
     toggleButton.setAttribute('aria-expanded', String(revealing));
-    itemEl.classList.toggle('revealed', revealing);
-    if (revealing) speakSentence(item.sentence || item.text, itemEl.querySelector('[data-review-speak]'), item.language || 'nl');
+    itemEl.querySelector('.flashcard-answer').hidden = !revealing;
   };
 
   // ── 今日复习：艾宾浩斯间隔单卡模式 ───────────────
@@ -3383,9 +3813,9 @@ if (!FEATURES.conversation) {
   function renderDailyReviewCard() {
     if (!reviewQueue.length || reviewIndex >= reviewQueue.length) {
       const remaining = plannedDueIds().length;
-      $('#dailyReviewProgress').textContent = remaining ? `本组完成 · 今日还剩 ${remaining} 张` : '今日复习完成';
+      $('#dailyReviewProgress').textContent = remaining ? `Set completed · ${remaining} left today` : '今日复习完成';
       $('#dailyReviewStage').innerHTML = remaining
-        ? `<div class="study-finished"><h3>本组完成</h3><p>今天还有 ${remaining} 张待复习，可以现在继续，也可以稍后回来。</p><div class="study-finished-actions"><button class="btn primary" type="button" data-next-review-batch>继续下一组</button><button class="btn" type="button" data-finish-review>稍后继续</button></div></div>`
+        ? `<div class="study-finished"><h3>本组完成</h3><p>${remaining} cards remain today. Continue now or return later.</p><div class="study-finished-actions"><button class="btn primary" type="button" data-next-review-batch>继续下一组</button><button class="btn" type="button" data-finish-review>稍后继续</button></div></div>`
         : `<div class="study-finished"><h3>今天完成了</h3><p>复习结果已根据你的间隔设置安排到下一次。</p><div class="study-finished-actions"><button class="btn primary" type="button" data-finish-review>返回词卡列表</button></div></div>`;
       $('#dailyReviewStage').querySelector('[data-finish-review]').onclick = openReviewPage;
       const nextBatch = $('#dailyReviewStage').querySelector('[data-next-review-batch]');
@@ -3395,19 +3825,19 @@ if (!FEATURES.conversation) {
     }
     const item = state.items.find(card => String(card.id) === String(reviewQueue[reviewIndex]));
     if (!item) { reviewIndex++; renderDailyReviewCard(); return; }
-    $('#dailyReviewProgress').textContent = `本组 ${reviewIndex + 1} / ${reviewQueue.length} 张 · 今日剩余 ${dueCardsForSession().length} 张 · 当前阶段 ${Number(item.level) || 0}`;
+    $('#dailyReviewProgress').textContent = `Set ${reviewIndex + 1} / ${reviewQueue.length} · ${dueCardsForSession().length} left today · Stage ${Number(item.level) || 0}`;
     const clozeMode = state.reviewExerciseMode === 'cloze';
     const sentence = item.sentence || '';
     const term = String(item.text || '');
     const matchIndex = sentence.toLocaleLowerCase().indexOf(term.toLocaleLowerCase());
     const clozeSentence = matchIndex >= 0
-      ? `${esc(sentence.slice(0, matchIndex))}<span class="cloze-blank" aria-label="填空">________</span>${esc(sentence.slice(matchIndex + term.length))}`
-      : `${esc(sentence || '未保存原句')} <span class="cloze-blank" aria-label="填空">________</span>`;
+      ? `${esc(sentence.slice(0, matchIndex))}<span class="cloze-blank" aria-label="Fill in the blank">________</span>${esc(sentence.slice(matchIndex + term.length))}`
+      : `${esc(sentence || '未保存原句')} <span class="cloze-blank" aria-label="Fill in the blank">________</span>`;
     $('#dailyReviewStage').innerHTML = clozeMode ? `
       <article class="study-card study-card-cloze" data-study-id="${esc(item.id)}">
-        <div class="study-card-language">${languageName(item.language || 'nl')} · 句子填空</div>
-        <div class="cloze-sentence">${clozeSentence}</div>
-        <div class="cloze-meaning"><span>释义提示</span><strong>${esc(item.meaning || '暂未添加释义')}</strong></div>
+        <div class="study-card-language">${languageName(item.language || 'nl')} · Sentence completion</div>
+        <div class="cloze-sentence" data-user-content>${clozeSentence}</div>
+        <div class="cloze-meaning"><span>释义提示</span><strong data-user-content>${esc(item.meaning || 'No definition added')}</strong></div>
         <form class="cloze-form" data-cloze-form>
           <label class="sr-only" for="clozeAnswer-${esc(item.id)}">填写缺少的词语</label>
           <input id="clozeAnswer-${esc(item.id)}" data-cloze-input autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="填写缺少的词语…">
@@ -3424,12 +3854,12 @@ if (!FEATURES.conversation) {
       <article class="study-card" data-study-id="${esc(item.id)}">
         <div class="study-card-language">${languageName(item.language || 'nl')}</div>
         <div class="study-card-term">${esc(item.text)}</div>
-        <div class="study-card-sentence">${esc(item.sentence || '未保存原句')}</div>
+        <div class="study-card-sentence" data-user-content>${esc(item.sentence || 'No original sentence saved')}</div>
         <button class="btn study-reveal" type="button" data-study-reveal aria-expanded="false" aria-controls="study-answer-${esc(item.id)}">显示答案</button>
         <div class="study-card-answer" id="study-answer-${esc(item.id)}" hidden>
-          <p><strong>原句：</strong>${esc(item.sentence || '未保存原句')}</p>
-          <p><strong>释义：</strong>${esc(item.meaning || '未添加释义')}</p>
-          ${item.note ? `<p><strong>备注：</strong>${esc(item.note)}</p>` : ''}
+          <p><strong>Original sentence:</strong> <span lang="${contentLanguage(item.sentence || '', item.language)}" data-user-content>${esc(item.sentence || 'No original sentence saved')}</span></p>
+          <p><strong>Definition:</strong> <span lang="${contentLanguage(item.meaning || '')}" data-user-content>${esc(item.meaning || 'No definition added')}</span></p>
+          ${item.note ? `<p><strong>Note:</strong> <span data-user-content>${esc(item.note)}</span></p>` : ''}
           <button class="speak-sentence" type="button" data-study-speak>朗读原句</button>
         </div>
         <div class="study-rating" hidden>
@@ -3450,7 +3880,7 @@ if (!FEATURES.conversation) {
         const feedback = cardEl.querySelector('[data-cloze-feedback]');
         feedback.hidden = false;
         feedback.className = `cloze-feedback ${correct ? 'correct' : 'incorrect'}`;
-        feedback.innerHTML = correct ? `<strong>正确</strong><span>${esc(item.meaning || '')}</span>` : `<strong>答案：${esc(item.text)}</strong><span>${esc(item.meaning || '')}</span>`;
+        feedback.innerHTML = correct ? `<strong>正确</strong><span data-user-content>${esc(item.meaning || '')}</span>` : `<strong>Answer: ${esc(item.text)}</strong><span data-user-content>${esc(item.meaning || '')}</span>`;
         input.disabled = true;
         form.querySelector('button').hidden = true;
         cardEl.querySelector('.study-rating').hidden = false;
@@ -3884,38 +4314,70 @@ if (!FEATURES.conversation) {
   };
 
   // ── Resource 待看任务列表 ─────────────────────────
-  const resourceStatusNames = { backlog: '待看', active: '进行中', completed: '已完成' };
+  const resourceStatusNames = { backlog: 'Backlog', active: 'In progress', completed: 'Completed' };
   const resourceComposer = $('#resourceComposer');
   const selectedResourceIds = new Set();
   const resourceDraftTagIds = new Set();
   const resourceDraftDeckIds = new Set();
   const resourceFilterTagIds = new Set();
   const resourceFilterDeckIds = new Set();
-  const editingResourceConfigKeys = new Set();
   let visibleResources = [];
   let activeResourceDeckId = '';
   let resourceBatchBusy = false;
   let resourceComposerBaseline = null;
-  const resourceEmojiPicker = $('#resourceEmojiPicker');
+  let interactionMode = 'browse';
+  let deskStackKey = '', detailResourceId = '', deskScroll = 0, stackScroll = 0;
+  let visibleStacks = [], openStackItems = [];
+  const deskOrderKey = 'raven-desk-order:' + encodeURIComponent(initialScope);
+  let legacyDeskOrder = [];
+  try {
+    const stored = JSON.parse(localStorage.getItem(deskOrderKey));
+    if (Array.isArray(stored)) legacyDeskOrder = stored.filter(value => typeof value === 'string');
+  } catch { /* Use the default order if the browser has no saved order. */ }
+  const resourceRatingFilter = $('#resourceRatingFilter');
+  for (let rating = 10; rating >= 1; rating--) resourceRatingFilter.add(new Option(rating + '/10', rating));
+  const languageLabel = item => resourceLanguageName(item.language_id, item.legacy_language || 'Any language');
+  const deckCoverOptions = color => ['', ...coverColors].map(value => `<option value="${value}"${value === color ? ' selected' : ''}>${value ? value[0].toUpperCase() + value.slice(1) : 'Automatic'}</option>`).join('');
   const resourceEmojiCategories = [
-    { id: 'recent', icon: '◷', name: '最近使用', emojis: [] },
-    { id: 'smileys', icon: '☺', name: '表情与人物', emojis: ['😀','😃','😄','😁','😆','😅','😂','🙂','🙃','😉','😊','🥰','😍','🤩','😘','😋','😎','🥳','🤔','🫡','🤗','🤭','🫢','😴','🥱','😮','😯','😲','🥺','😭','😤','😡','🤯','😱','🫠','🫶','👏','🙌','👍','👎','✌️','🤞','🤟','🤘','👌','👋','✍️','🙏','💪','👀','🧠','👤','👥'] },
-    { id: 'nature', icon: '❧', name: '动物与自然', emojis: ['🐶','🐱','🐭','🐹','🐰','🦊','🐻','🐼','🐨','🐯','🦁','🐮','🐷','🐸','🐵','🐔','🐧','🐦','🦉','🦋','🐌','🐞','🐝','🐙','🐠','🐬','🐳','🌱','🌿','🍀','🌵','🌴','🌲','🌳','🌸','🌼','🌻','🌞','🌙','⭐','✨','🔥','🌈','☀️','☁️','❄️','🌊','🍂'] },
-    { id: 'food', icon: '♨', name: '食物与饮品', emojis: ['🍎','🍊','🍋','🍉','🍇','🍓','🫐','🍒','🥭','🍍','🥝','🍅','🥑','🥦','🥕','🌽','🍞','🥐','🧀','🥚','🍳','🥞','🍔','🍕','🍜','🍝','🍣','🍱','🍙','🍚','🍛','🍰','🍪','🍫','🍿','☕','🍵','🧋','🥤','🍷'] },
-    { id: 'activities', icon: '⚽', name: '活动', emojis: ['⚽','🏀','🏈','⚾','🎾','🏐','🏉','🥏','🎱','🏓','🏸','🥅','⛳','🏹','🎣','🤿','🎿','🛹','🧘','🏆','🥇','🎯','🎮','🎲','🧩','🎨','🎭','🎤','🎧','🎹','🎸','🎻','🎬','🎪','🎟️'] },
-    { id: 'travel', icon: '✈', name: '旅行与地点', emojis: ['🚗','🚕','🚌','🚎','🏎️','🚓','🚑','🚒','🚲','🛴','🚆','🚇','🚄','✈️','🚀','🛸','🚁','⛵','🚢','⚓','⛽','🗺️','🗿','🗽','🗼','🏰','🏯','🏟️','🎡','🏖️','🏕️','🏠','🏢','🏫','🏛️','⛩️','🌍','🌎','🌏'] },
-    { id: 'objects', icon: '♙', name: '物品', emojis: ['⌚','📱','💻','⌨️','🖥️','🖨️','📷','📹','🎥','📺','📻','🎙️','⏰','💡','🔦','📖','📚','📓','📰','🔖','🏷️','💰','💳','📦','📌','📎','✂️','🔒','🔑','🔨','🛠️','🧪','🔬','🔭','💊','🩺','🧳','🎁','🛍️'] },
-    { id: 'symbols', icon: '♥', name: '符号', emojis: ['❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','❣️','💕','💞','💓','💗','💖','💘','💝','💟','☮️','✝️','☯️','♻️','⚠️','✅','❌','❓','❗','⭕','💯','🔅','🔆','⚡','💥','💫','🔗','➕','➖','➡️','⬆️','⬇️'] },
-    { id: 'flags', icon: '⚑', name: '旗帜', emojis: ['🏳️','🏴','🏁','🚩','🏳️‍🌈','🇨🇳','🇯🇵','🇳🇱','🇬🇧','🇺🇸','🇫🇷','🇩🇪','🇮🇹','🇪🇸','🇵🇹','🇰🇷','🇨🇦','🇦🇺','🇳🇿','🇸🇬','🇹🇭','🇻🇳','🇮🇳','🇧🇷','🇲🇽','🇪🇺'] }
+    { id: 'recent', icon: '◷', name: 'Recently used', emojis: [] },
+    { id: 'smileys', icon: '☺', name: 'Smileys and people', emojis: ['😀','😃','😄','😁','😆','😅','😂','🙂','🙃','😉','😊','🥰','😍','🤩','😘','😋','😎','🥳','🤔','🫡','🤗','🤭','🫢','😴','🥱','😮','😯','😲','🥺','😭','😤','😡','🤯','😱','🫠','🫶','👏','🙌','👍','👎','✌️','🤞','🤟','🤘','👌','👋','✍️','🙏','💪','👀','🧠','👤','👥'] },
+    { id: 'nature', icon: '❧', name: 'Animals and nature', emojis: ['🐶','🐱','🐭','🐹','🐰','🦊','🐻','🐼','🐨','🐯','🦁','🐮','🐷','🐸','🐵','🐔','🐧','🐦','🦉','🦋','🐌','🐞','🐝','🐙','🐠','🐬','🐳','🌱','🌿','🍀','🌵','🌴','🌲','🌳','🌸','🌼','🌻','🌞','🌙','⭐','✨','🔥','🌈','☀️','☁️','❄️','🌊','🍂'] },
+    { id: 'food', icon: '♨', name: 'Food and drink', emojis: ['🍎','🍊','🍋','🍉','🍇','🍓','🫐','🍒','🥭','🍍','🥝','🍅','🥑','🥦','🥕','🌽','🍞','🥐','🧀','🥚','🍳','🥞','🍔','🍕','🍜','🍝','🍣','🍱','🍙','🍚','🍛','🍰','🍪','🍫','🍿','☕','🍵','🧋','🥤','🍷'] },
+    { id: 'activities', icon: '⚽', name: 'Activities', emojis: ['⚽','🏀','🏈','⚾','🎾','🏐','🏉','🥏','🎱','🏓','🏸','🥅','⛳','🏹','🎣','🤿','🎿','🛹','🧘','🏆','🥇','🎯','🎮','🎲','🧩','🎨','🎭','🎤','🎧','🎹','🎸','🎻','🎬','🎪','🎟️'] },
+    { id: 'travel', icon: '✈', name: 'Travel and places', emojis: ['🚗','🚕','🚌','🚎','🏎️','🚓','🚑','🚒','🚲','🛴','🚆','🚇','🚄','✈️','🚀','🛸','🚁','⛵','🚢','⚓','⛽','🗺️','🗿','🗽','🗼','🏰','🏯','🏟️','🎡','🏖️','🏕️','🏠','🏢','🏫','🏛️','⛩️','🌍','🌎','🌏'] },
+    { id: 'objects', icon: '♙', name: 'Objects', emojis: ['⌚','📱','💻','⌨️','🖥️','🖨️','📷','📹','🎥','📺','📻','🎙️','⏰','💡','🔦','📖','📚','📓','📰','🔖','🏷️','💰','💳','📦','📌','📎','✂️','🔒','🔑','🔨','🛠️','🧪','🔬','🔭','💊','🩺','🧳','🎁','🛍️'] },
+    { id: 'symbols', icon: '♥', name: 'Symbols', emojis: ['❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','❣️','💕','💞','💓','💗','💖','💘','💝','💟','☮️','✝️','☯️','♻️','⚠️','✅','❌','❓','❗','⭕','💯','🔅','🔆','⚡','💥','💫','🔗','➕','➖','➡️','⬆️','⬇️'] },
+    { id: 'flags', icon: '⚑', name: 'Flags', emojis: ['🏳️','🏴','🏁','🚩','🏳️‍🌈','🇨🇳','🇯🇵','🇳🇱','🇬🇧','🇺🇸','🇫🇷','🇩🇪','🇮🇹','🇪🇸','🇵🇹','🇰🇷','🇨🇦','🇦🇺','🇳🇿','🇸🇬','🇹🇭','🇻🇳','🇮🇳','🇧🇷','🇲🇽','🇪🇺'] }
   ];
   const resourceEmojiKeywords = { '😀':'笑 开心 smile happy','😂':'笑哭 tears joy laugh','😊':'微笑 smile happy','🥰':'喜欢 爱 love','🤔':'思考 think','😭':'哭 sad cry','👍':'赞 同意 like yes','👎':'不同意 dislike no','👏':'鼓掌 clap','🙏':'感谢 thank pray','👀':'看 watch eyes','📚':'书 学习 阅读 book study read','📖':'书 阅读 book read','🎓':'课程 学习 course study','🔗':'链接 网站 link website','🎬':'电影 影视 movie film cinema','📺':'电视 综艺 TV show','🎧':'音频 音乐 audio music','🎙️':'录音 播客 microphone podcast','🎤':'唱歌 话筒 sing microphone','✈️':'旅行 飞机 travel plane','🚆':'火车 旅行 train travel','🚗':'汽车 car','🚲':'自行车 bike','🚀':'火箭 rocket','🏠':'家 home house','💼':'工作 项目 work project','🎯':'目标 target goal','💡':'想法 idea light','🧠':'知识 思考 knowledge think','🌍':'语言 世界 language world','☕':'咖啡 coffee','🍿':'电影 爆米花 cinema movie','🍎':'苹果 apple fruit','🍜':'面条 拉面 noodle ramen','🍣':'寿司 sushi','🎮':'游戏 game','🎨':'艺术 art','🎭':'戏剧 theatre','🎵':'音乐 music','🧩':'拼图 puzzle','📌':'收藏 固定 pin save','🔖':'书签 bookmark','❤️':'喜欢 爱 heart love','⭐':'收藏 星星 star favorite','🔥':'热门 火 fire hot','✨':'闪亮 sparkle','✅':'完成 正确 done check','❌':'错误 删除 wrong delete','⚠️':'警告 warning','❓':'问题 question','💯':'满分 hundred','🔑':'钥匙 key','💻':'电脑 computer laptop','📱':'手机 phone','📷':'相机 camera photo','📰':'新闻 news','🗺️':'地图 map travel','🌱':'植物 成长 plant grow','🌸':'花 樱花 flower sakura','🐶':'狗 dog','🐱':'猫 cat','🐼':'熊猫 panda','☀️':'太阳 sun weather','🌙':'月亮 moon night','🌈':'彩虹 rainbow','🏆':'奖杯 trophy winner','⚽':'足球 football soccer','🏀':'篮球 basketball','🇯🇵':'日本 Japan Japanese','🇨🇳':'中国 China Chinese','🇳🇱':'荷兰 Netherlands Dutch','🇬🇧':'英国 UK English','🇺🇸':'美国 USA American' };
   const resourceEmojiCategoryKeywords = { smileys: '表情 人物 手势 心情 smiley people face hand emotion', nature: '动物 自然 植物 天气 animal nature plant weather', food: '食物 饮品 水果 food drink fruit', activities: '活动 运动 音乐 艺术 游戏 activity sport music art game', travel: '旅行 地点 交通 建筑 travel place transport building', objects: '物品 工具 科技 文具 object tool technology stationery', symbols: '符号 爱心 箭头 状态 symbol heart arrow status', flags: '旗帜 国家 地区 flag country region' };
-  let activeResourceEmojiCategory = 'recent';
   let resourceEmojiDraft = '';
   const safeResourceUrl = value => { try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) ? url.href : ''; } catch { return ''; } };
-  const formatResourceDate = value => new Intl.DateTimeFormat(state.displayLanguage === 'en' ? 'en-US' : 'zh-CN', { dateStyle: 'medium' }).format(new Date(value));
-  const resourceType = id => state.resourceTypes.find(type => type.id === id) || { id, name: id || '未分类', emoji: '' };
-  const resourceTypeName = id => resourceType(id).name;
+  const formatResourceDate = value => Number.isFinite(Date.parse(value))
+    ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' }).format(new Date(value))
+    : '';
+  const resourceType = id => state.resourceTypes.find(type => type.id === id) || { id, name: id || 'Uncategorized', emoji: '' };
+  // Keep stored taxonomy names and IDs intact while displaying built-in labels in English.
+  const builtInResourceTypeLabels = {
+    movie_series: ['影视', 'Film & TV'], book: ['书籍', 'Books'], article: ['文章', 'Articles'],
+    audio: ['音频', 'Audio'], course: ['课程', 'Courses'], website: ['网站 / 工具', 'Websites & tools'],
+    project: ['项目资料', 'Project materials'], game: ['游戏', 'Games'], other: ['其他', 'Other'],
+  };
+  const builtInResourceLanguageLabels = {
+    lang_72726d8818f693066ceb69afa364218b692e62ea92b385782363780f47529c21: ['中文', 'Chinese'],
+    lang_77710aedc74ecfa33685e33a6c7df5cc83004da1bdcef7fb280f5c2b2e97e0a5: ['日本語', 'Japanese'],
+    lang_8d5ee19ed855367529ebf96c02ae8b8bbf9bc77039c0f32a5cc6d4a0a9404ec0: ['Nederlands', 'Dutch'],
+  };
+  function resourceConfigLabel(kind, item) {
+    const labels = kind === 'type' ? builtInResourceTypeLabels : kind === 'language' ? builtInResourceLanguageLabels : null;
+    const pair = labels && Object.hasOwn(labels, item.id) ? labels[item.id] : null;
+    return pair && pair[0] === item.name ? pair[1] : item.name;
+  }
+  const resourceTypeName = id => resourceConfigLabel('type', resourceType(id));
+  function resourceLanguageName(id, fallback = id) {
+    const language = state.resourceLanguages.find(item => item.id === id);
+    return language ? resourceConfigLabel('language', language) : fallback;
+  }
   const normalizeSettingName = value => String(value || '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en-US');
   const defaultResourceEmoji = item => resourceType(item.type).emoji || ({ project: '📁', course: '🎓', website: '🌐', movie_series: '🎬', book: '📚', variety: '🎬', article: '📝', audio: '🎧', game: '🎮', other: '📌' }[item.type] || '🔖');
   const initialResourceSettings = () => ({
@@ -3943,55 +4405,132 @@ if (!FEATURES.conversation) {
     decks: [],
   });
 
-  function firstGrapheme(value) {
-    const text = value.trim();
-    if (!text) return '';
-    if (Intl.Segmenter) return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)][0]?.segment || '';
-    return Array.from(text)[0] || '';
-  }
+  const emojiSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  const firstGrapheme = value => emojiSegmenter?.segment(value.trim())[Symbol.iterator]().next().value?.segment ?? value.trim();
 
+  function createEmojiPicker(host, label, onChange = () => {}) {
+    host.classList.add('shared-emoji');
+    host.innerHTML = `<button class="doc-button doc-secondary emoji-trigger" type="button" aria-label="Edit ${label} emoji" aria-expanded="false" title="Edit emoji"><span aria-hidden="true"></span></button>
+      <div class="emoji-popover desk-paper" popover="auto" role="group" aria-label="Choose ${label} emoji">
+        <input type="search" placeholder="Search emoji…" aria-label="Search emoji" autocomplete="off">
+        <nav class="emoji-categories" aria-label="Emoji categories"></nav>
+        <div class="emoji-grid" aria-label="Emoji choices"></div>
+        <div class="emoji-picker-foot"><input type="text" placeholder="Paste emoji…" aria-label="Paste emoji" autocomplete="off">
+          <button class="doc-button doc-secondary" data-use-emoji type="button">Use</button>
+          <button class="doc-button doc-ghost" data-default-emoji type="button">Use default</button></div>
+      </div>`;
+    const trigger = host.querySelector('.emoji-trigger');
+    const popover = host.querySelector('.emoji-popover');
+    const search = popover.querySelector('input[type="search"]');
+    const custom = popover.querySelector('input[type="text"]');
+    let value = '', fallback = '📌', category = 'smileys';
+    const recent = () => {
+      try {
+        const items = JSON.parse(localStorage.getItem('notebook-resource-emojis') || '[]');
+        return Array.isArray(items) ? items.filter(item => typeof item === 'string').slice(0, 12) : [];
+      } catch { return []; }
+    };
+    const render = () => {
+      const saved = recent();
+      const query = search.value.trim().toLocaleLowerCase();
+      const groups = resourceEmojiCategories.filter(item => item.id !== 'recent' || saved.length);
+      const catalog = groups.flatMap(item => (item.id === 'recent' ? saved : item.emojis).map(emoji => ({ emoji, item })));
+      const matches = catalog.filter(({ emoji, item }) => query
+        ? `${emoji} ${resourceEmojiKeywords[emoji] || ''} ${resourceEmojiCategoryKeywords[item.id] || ''}`.toLocaleLowerCase().includes(query)
+        : item.id === category);
+      popover.querySelector('nav').innerHTML = groups.map(item => `<button type="button" data-emoji-category="${item.id}" aria-label="${esc(item.name)}" title="${esc(item.name)}" aria-pressed="${category === item.id}">${item.icon}</button>`).join('');
+      popover.querySelector('.emoji-grid').innerHTML = [...new Set(matches.map(({ emoji }) => emoji))].map(emoji =>
+        `<button type="button" data-emoji-choice="${esc(emoji)}" aria-label="Use ${esc(emoji)}">${esc(emoji)}</button>`).join('') || '<p>No matching emoji.</p>';
+    };
+    const paint = () => trigger.firstElementChild.textContent = value || fallback;
+    const choose = next => {
+      const selected = firstGrapheme(next);
+      if (selected.length > 32) {
+        custom.setCustomValidity('Choose a shorter emoji.');
+        custom.reportValidity();
+        return;
+      }
+      value = selected;
+      if (value) {
+        try { localStorage.setItem('notebook-resource-emojis', JSON.stringify([value, ...recent().filter(item => item !== value)].slice(0, 12))); } catch {}
+      }
+      paint();
+      onChange(value);
+      popover.hidePopover();
+      trigger.focus({ preventScroll: true });
+    };
+    const positionPopover = () => {
+      if (!popover.matches(':popover-open')) return;
+      const anchor = trigger.getBoundingClientRect();
+      const scale = anchor.width / trigger.offsetWidth || 1;
+      const viewport = window.visualViewport;
+      const top = viewport?.offsetTop || 0, left = viewport?.offsetLeft || 0;
+      const bottom = top + (viewport?.height || innerHeight);
+      const right = left + (viewport?.width || innerWidth);
+      popover.style.maxHeight = `${Math.max(0, (bottom - top - 16) / scale)}px`;
+      const bounds = popover.getBoundingClientRect();
+      const x = Math.max(left + 8, Math.min(anchor.left, right - bounds.width - 8));
+      const below = anchor.bottom + bounds.height + 8 <= bottom;
+      const y = below ? anchor.bottom + 5 : Math.min(bottom - bounds.height - 8, Math.max(top + 8, anchor.top - bounds.height - 5));
+      popover.style.left = `${x / scale}px`;
+      popover.style.top = `${y / scale}px`;
+    };
+    trigger.onclick = () => {
+      if (popover.matches(':popover-open')) return popover.hidePopover();
+      category = recent().length ? 'recent' : 'smileys';
+      search.value = '';
+      custom.value = '';
+      custom.setCustomValidity('');
+      render();
+      popover.showPopover();
+      positionPopover();
+      search.focus({ preventScroll: true });
+    };
+    popover.addEventListener('toggle', () => {
+      const open = popover.matches(':popover-open');
+      trigger.setAttribute('aria-expanded', String(open));
+      for (const type of ['resize', 'scroll']) {
+        if (open) window.visualViewport?.addEventListener(type, positionPopover);
+        else window.visualViewport?.removeEventListener(type, positionPopover);
+      }
+    });
+    popover.onkeydown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation();
+        popover.hidePopover(); trigger.focus({ preventScroll: true });
+      } else if (event.key === 'Enter' && event.target.matches('input')) {
+        event.preventDefault();
+        if (event.target === custom && custom.value.trim()) choose(custom.value);
+        else if (event.target === search) popover.querySelector('[data-emoji-choice]')?.click();
+      }
+    };
+    search.oninput = () => { render(); positionPopover(); };
+    custom.oninput = () => custom.setCustomValidity('');
+    popover.onclick = event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.hasAttribute('data-default-emoji')) choose('');
+      if (button.hasAttribute('data-use-emoji') && custom.value.trim()) choose(custom.value);
+      if (button.dataset.emojiChoice) choose(button.dataset.emojiChoice);
+      if (button.dataset.emojiCategory) {
+        category = button.dataset.emojiCategory;
+        search.value = '';
+        render();
+        positionPopover();
+        popover.querySelector(`[data-emoji-category="${category}"]`)?.focus();
+      }
+    };
+    return { get value() { return value; }, set(next, icon) { value = next; fallback = icon; paint(); } };
+  }
+  const resourceEmoji = createEmojiPicker($('#resourceEmojiHost'), 'resource', value => {
+    resourceEmojiDraft = value;
+    $('#resourcePaperStyle paper-style-picker')?.preview();
+  });
   function prepareResourceEmojiEditor(item = null) {
-    const emoji = item?.emoji || '';
-    resourceEmojiDraft = emoji;
-    $('#resourceEmojiValue').value = emoji;
-    $('#resourceEmojiPreview').textContent = emoji || defaultResourceEmoji(item || { type: $('#resourceType').value });
-    $('#customResourceEmoji').value = '';
-    $('#resourceEmojiSearch').value = '';
-    try {
-      activeResourceEmojiCategory = JSON.parse(localStorage.getItem('notebook-resource-emojis') || '[]').length ? 'recent' : 'smileys';
-    } catch { activeResourceEmojiCategory = 'smileys'; }
-    renderResourceEmojiPicker();
+    resourceEmojiDraft = item?.emoji || '';
+    resourceEmoji.set(resourceEmojiDraft, defaultResourceEmoji(item || { type: $('#resourceType').value }));
   }
-
-  function setResourceEmoji(value) {
-    const emoji = firstGrapheme(value);
-    resourceEmojiDraft = emoji;
-    $('#resourceEmojiValue').value = emoji;
-    $('#resourceEmojiPreview').textContent = emoji || defaultResourceEmoji({ type: $('#resourceType').value });
-    $('#customResourceEmoji').value = '';
-  }
-
-  function renderResourceEmojiPicker() {
-    const search = $('#resourceEmojiSearch').value.trim().toLocaleLowerCase();
-    const recent = (() => { try { return JSON.parse(localStorage.getItem('notebook-resource-emojis') || '[]'); } catch { return []; } })();
-    resourceEmojiCategories[0].emojis = recent;
-    const all = resourceEmojiCategories.slice(1).flatMap(category => category.emojis);
-    const category = resourceEmojiCategories.find(item => item.id === activeResourceEmojiCategory) || resourceEmojiCategories[0];
-    const emojiCategories = new Map();
-    resourceEmojiCategories.slice(1).forEach(item => item.emojis.forEach(emoji => emojiCategories.set(emoji, `${item.name} ${resourceEmojiCategoryKeywords[item.id] || ''}`)));
-    const emojis = search ? [...new Set([...recent, ...all])].filter(emoji => `${emoji} ${resourceEmojiKeywords[emoji] || ''} ${emojiCategories.get(emoji) || ''}`.toLocaleLowerCase().includes(search)) : category.emojis;
-    $('#resourceEmojiSectionLabel').textContent = search ? '搜索结果' : category.name;
-    $('#resourceEmojiGrid').innerHTML = emojis.length ? emojis.map(emoji => `<button type="button" data-resource-emoji="${emoji}" aria-label="使用 ${emoji}" title="${emoji}">${emoji}</button>`).join('') : '<p class="emoji-empty">没有匹配的 emoji</p>';
-    $('#resourceEmojiCategories').innerHTML = resourceEmojiCategories.map(item => `<button type="button" data-emoji-category="${item.id}" class="${item.id === activeResourceEmojiCategory ? 'active' : ''}" aria-label="${item.name}" title="${item.name}" aria-pressed="${item.id === activeResourceEmojiCategory}" ${item.id === 'recent' && !recent.length ? 'disabled' : ''}>${item.icon}</button>`).join('');
-    applyInterfaceLanguage(resourceEmojiPicker);
-  }
-
-  $('#resourceEmojiGrid').onclick = event => { const button = event.target.closest('[data-resource-emoji]'); if (button) setResourceEmoji(button.dataset.resourceEmoji); };
-  $('#resourceEmojiCategories').onclick = event => { const button = event.target.closest('[data-emoji-category]'); if (!button || button.disabled) return; activeResourceEmojiCategory = button.dataset.emojiCategory; $('#resourceEmojiSearch').value = ''; renderResourceEmojiPicker(); };
-  $('#resourceEmojiSearch').oninput = () => renderResourceEmojiPicker();
-  $('#customResourceEmoji').onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); setResourceEmoji(event.currentTarget.value); } };
-  $('#removeResourceEmoji').onclick = () => setResourceEmoji('');
-  $('#resourceType').addEventListener('change', () => { if (!$('#resourceEmojiValue').value) $('#resourceEmojiPreview').textContent = defaultResourceEmoji({ type: $('#resourceType').value }); });
+  $('#resourceType').addEventListener('change', () => resourceEmoji.set(resourceEmojiDraft, defaultResourceEmoji({ type: $('#resourceType').value })));
 
   const resourceTag = id => state.resourceTags.find(item => item.id === id) || { id, name: id, emoji: '' };
   const resourceDeck = id => state.resourceDecks.find(item => item.id === id) || { id, name: id, emoji: '', description: '' };
@@ -4000,14 +4539,16 @@ if (!FEATURES.conversation) {
     const active = document.activeElement;
     if (!active || !root?.contains(active)) return null;
     const cardId = active.closest('[data-resource-id]')?.dataset.resourceId;
+    const stackKey = active.closest('[data-resource-stack]')?.dataset.resourceStack;
     for (const attribute of [
       'data-resource-draft-tag', 'data-resource-draft-deck',
       'data-remove-resource-draft-tag', 'data-remove-resource-draft-deck',
       'data-resource-filter-tag', 'data-resource-filter-deck', 'data-resource-deck',
-      'data-resource-action', 'data-resource-select', 'data-clear-resource-filter',
+      'data-resource-action', 'data-clear-resource-filter', 'data-rating', 'data-detail-resource', 'data-open-stack', 'data-murmur-id',
     ]) {
       if (!active.hasAttribute(attribute)) continue;
-      let selector = cardId ? `[data-resource-id="${CSS.escape(cardId)}"] ` : '';
+      let selector = stackKey ? `[data-resource-stack="${CSS.escape(stackKey)}"] ` : '';
+      selector += cardId ? `[data-resource-id="${CSS.escape(cardId)}"] ` : '';
       selector += `[${attribute}="${CSS.escape(active.getAttribute(attribute) || '')}"]`;
       if (attribute === 'data-clear-resource-filter') {
         selector += `[data-filter-id="${CSS.escape(active.dataset.filterId || '')}"]`;
@@ -4023,8 +4564,8 @@ if (!FEATURES.conversation) {
   function fillResourceOptions(force = false) {
     const currentTypeFilter = $('#resourceTypeFilter').value || 'all';
     const currentLanguageFilter = $('#resourceLanguageFilter').value || 'all';
-    const typeOptions = state.resourceTypes.map(type => `<option value="${esc(type.id)}" data-archive-user-content>${esc(type.emoji || '')}${type.emoji ? ' ' : ''}${esc(type.name)}</option>`).join('');
-    const languageOptions = state.resourceLanguages.map(item => `<option value="${esc(item.id)}" data-archive-user-content>${esc(item.name)}</option>`).join('');
+    const typeOptions = state.resourceTypes.map(type => `<option value="${esc(type.id)}" data-archive-user-content>${esc(type.emoji || '')}${type.emoji ? ' ' : ''}${esc(resourceConfigLabel('type', type))}</option>`).join('');
+    const languageOptions = state.resourceLanguages.map(item => `<option value="${esc(item.id)}" data-archive-user-content>${esc(resourceConfigLabel('language', item))}</option>`).join('');
     if (force || resourceComposer.hidden) {
       const currentLanguage = $('#resourceLanguage').value;
       $('#resourceLanguage').innerHTML = '<option value="">不限语言</option>' + languageOptions;
@@ -4046,18 +4587,21 @@ if (!FEATURES.conversation) {
     const items = isTag ? state.resourceTags : state.resourceDecks;
     const selected = isTag ? resourceDraftTagIds : resourceDraftDeckIds;
     const search = $(isTag ? '#resourceTagSearch' : '#resourceDeckSearch').value.trim().toLocaleLowerCase();
-    const options = items.filter(item => !search || `${item.name} ${item.emoji || ''}`.toLocaleLowerCase().includes(search));
+    const options = items.filter(item => !selected.has(item.id) && (!search || `${item.name} ${item.emoji || ''}`.toLocaleLowerCase().includes(search)));
     const optionTarget = $(isTag ? '#resourceTagOptions' : '#resourceDeckOptions');
     const selectionTarget = $(isTag ? '#resourceTagSelection' : '#resourceDeckSelection');
-    const rawSearch = $(isTag ? '#resourceTagSearch' : '#resourceDeckSearch').value.trim();
+    const searchInput = $(isTag ? '#resourceTagSearch' : '#resourceDeckSearch');
+    const rawSearch = searchInput.value.trim();
+    optionTarget.hidden = !searchInput.closest('fieldset').contains(document.activeElement);
+    searchInput.setAttribute('aria-expanded', String(!optionTarget.hidden));
     const canCreate = isTag && rawSearch && !items.some(item => normalizeSettingName(item.name) === normalizeSettingName(rawSearch));
-    optionTarget.innerHTML = (canCreate ? `<button class="resource-taxonomy-create" type="button" data-create-resource-tag="${esc(rawSearch)}">＋ 创建“<span data-archive-user-content>${esc(rawSearch)}</span>”</button>` : '') +
+    optionTarget.innerHTML = (canCreate ? `<button class="resource-taxonomy-create" type="button" data-create-resource-tag="${esc(rawSearch)}">+ Create “<span data-archive-user-content>${esc(rawSearch)}</span>”</button>` : '') +
       (options.length
-        ? options.map(item => `<label><input type="checkbox" data-resource-draft-${kind}="${esc(item.id)}" ${selected.has(item.id) ? 'checked' : ''}><span data-archive-user-content>${item.emoji ? `${esc(item.emoji)} ` : ''}${esc(item.name)}</span></label>`).join('')
-        : canCreate ? '' : `<p class="small">没有匹配的${isTag ? '标签' : '收藏册'}。</p>`);
+        ? options.map(item => `<label><input type="checkbox" data-resource-draft-${kind}="${esc(item.id)}"><span data-archive-user-content>${item.emoji ? `${esc(item.emoji)} ` : ''}${esc(item.name)}</span></label>`).join('')
+        : canCreate ? '' : `<p class="small">No matching ${isTag ? 'tags' : 'decks'}.</p>`);
     selectionTarget.innerHTML = [...selected].map(id => {
       const item = isTag ? resourceTag(id) : resourceDeck(id);
-      return `<button type="button" data-remove-resource-draft-${kind}="${esc(id)}" aria-label="移除${isTag ? '标签' : '收藏册'}：${esc(item.name)}"><span data-archive-user-content>${item.emoji ? `${esc(item.emoji)} ` : ''}${esc(item.name)}</span> <span aria-hidden="true">×</span></button>`;
+      return `<button type="button" data-remove-resource-draft-${kind}="${esc(id)}" aria-label="Remove ${isTag ? 'tag' : 'deck'}: ${esc(item.name)}"><span data-archive-user-content>${item.emoji ? `${esc(item.emoji)} ` : ''}${esc(item.name)}</span> <span aria-hidden="true">×</span></button>`;
     }).join('');
     restoreResourceFocus(focused);
   }
@@ -4073,6 +4617,7 @@ if (!FEATURES.conversation) {
       decks: new Set(resourceFilterDeckIds),
       activeDeck: activeResourceDeckId,
       sort: $('#resourceSort').value,
+      rating: resourceRatingFilter.value,
     };
   }
 
@@ -4085,12 +4630,13 @@ if (!FEATURES.conversation) {
   function resourceMatches(item, filters = resourceFilterState()) {
     const tagNames = (item.tag_ids || []).map(id => resourceTag(id).name);
     const deckNames = (item.deck_ids || []).map(id => resourceDeck(id).name);
-    const haystack = [item.name, item.topic, item.language, item.description, resourceTypeName(item.type), ...tagNames, ...deckNames].join(' ').toLocaleLowerCase();
+    const haystack = [item.name, item.topic, item.language, item.description, resourceTypeName(item.type), ...tagNames, ...deckNames, ...(item.murmurs || []).map(note => note.text)].join(' ').toLocaleLowerCase();
     return (!filters.query || haystack.includes(filters.query)) &&
       (filters.topic === 'all' || item.topic === filters.topic) &&
       (filters.type === 'all' || item.type === filters.type) &&
       (filters.language === 'all' || filters.language === '__none__' ? filters.language !== '__none__' || item.language_id == null : item.language_id === filters.language) &&
       (filters.status === 'all' || item.status === filters.status) &&
+      (filters.rating === 'all' || (filters.rating === 'unrated' ? item.rating == null : item.rating === Number(filters.rating))) &&
       matchesMultiFacet(item.tag_ids, filters.tags) &&
       matchesMultiFacet(item.deck_ids, filters.decks) &&
       (!filters.activeDeck || (item.deck_ids || []).includes(filters.activeDeck));
@@ -4099,6 +4645,10 @@ if (!FEATURES.conversation) {
   function sortResources(items, mode) {
     const time = (item, field) => Number.isFinite(Date.parse(item[field])) ? Date.parse(item[field]) : 0;
     return [...items].sort((a, b) => {
+      if (mode.startsWith('rating-')) {
+        if (a.rating == null || b.rating == null) return Number(a.rating == null) - Number(b.rating == null) || a.name.localeCompare(b.name);
+        return (mode === 'rating-desc' ? b.rating - a.rating : a.rating - b.rating) || a.name.localeCompare(b.name);
+      }
       if (mode === 'name') return a.name.localeCompare(b.name, state.displayLanguage === 'en' ? 'en' : 'zh-CN');
       if (mode === 'created') return time(b, 'created_at') - time(a, 'created_at') || a.name.localeCompare(b.name);
       if (mode === 'completed') return time(b, 'completed_at') - time(a, 'completed_at') || time(b, 'updated_at') - time(a, 'updated_at');
@@ -4112,7 +4662,7 @@ if (!FEATURES.conversation) {
     const selected = isTag ? resourceFilterTagIds : resourceFilterDeckIds;
     const target = $(isTag ? '#resourceTagFilter' : '#resourceDeckFilter');
     const field = isTag ? 'tag_ids' : 'deck_ids';
-    const label = isTag ? '标签' : '收藏册';
+    const label = isTag ? 'Tags' : 'Decks';
     const rows = [{ id: '__none__', name: isTag ? '无标签' : '未加入收藏册', emoji: '' }, ...items];
     target.innerHTML = rows.map(item => {
       const count = state.resources.filter(resource => item.id === '__none__' ? !(resource[field] || []).length : (resource[field] || []).includes(item.id)).length;
@@ -4122,50 +4672,191 @@ if (!FEATURES.conversation) {
     summary.textContent = selected.size ? `${label} · ${selected.size}` : label;
   }
 
-  function renderResourceDeckNav() {
-    $('#resourceDeckNav').innerHTML = [
-      `<button type="button" class="${activeResourceDeckId ? '' : 'active'}" data-resource-deck="" aria-pressed="${String(!activeResourceDeckId)}">全部项目</button>`,
-      ...state.resourceDecks.map(deck => {
-        const count = state.resources.filter(item => (item.deck_ids || []).includes(deck.id)).length;
-        return `<button type="button" class="${activeResourceDeckId === deck.id ? 'active' : ''}" data-resource-deck="${esc(deck.id)}" aria-pressed="${String(activeResourceDeckId === deck.id)}"><span data-resource-user-content>${deck.emoji ? `${esc(deck.emoji)} ` : ''}${esc(deck.name)}</span> <small>${count}</small></button>`;
-      }),
-    ].join('');
-  }
-
   function filterChip(label, kind, id = '') {
-    return `<button class="resource-filter-chip" type="button" data-clear-resource-filter="${esc(kind)}" data-filter-id="${esc(id)}" aria-label="移除筛选：${esc(label)}">${esc(label)} <span aria-hidden="true">×</span></button>`;
+    return `<button type="button" class="resource-filter-chip" data-clear-resource-filter="${esc(kind)}" data-filter-id="${esc(id)}" aria-label="Remove filter: ${esc(label)}"><span data-user-content>${esc(label)}</span> <span aria-hidden="true">×</span></button>`;
   }
 
   function renderResourceFilterChips(filters) {
     const chips = [];
-    if (filters.query) chips.push(filterChip(`搜索：${$('#resourceSearch').value.trim()}`, 'query'));
-    if (filters.type !== 'all') chips.push(filterChip(`类型：${resourceTypeName(filters.type)}`, 'type'));
-    if (filters.language !== 'all') chips.push(filterChip(`语言：${filters.language === '__none__' ? '未指定' : state.resourceLanguages.find(item => item.id === filters.language)?.name || filters.language}`, 'language'));
-    if (filters.status !== 'all') chips.push(filterChip(`状态：${resourceStatusNames[filters.status]}`, 'status'));
-    if (filters.topic !== 'all') chips.push(filterChip(`旧主题：${filters.topic}`, 'topic'));
-    for (const id of filters.tags) chips.push(filterChip(`标签：${id === '__none__' ? '无标签' : resourceTag(id).name}`, 'tag', id));
-    for (const id of filters.decks) chips.push(filterChip(`收藏册：${id === '__none__' ? '未加入' : resourceDeck(id).name}`, 'deck', id));
-    if (filters.activeDeck) chips.push(filterChip(`收藏册视图：${resourceDeck(filters.activeDeck).name}`, 'activeDeck', filters.activeDeck));
+    if (filters.query) chips.push(filterChip(`Search: ${$('#resourceSearch').value.trim()}`, 'query'));
+    if (filters.type !== 'all') chips.push(filterChip(`Type: ${resourceTypeName(filters.type)}`, 'type'));
+    if (filters.language !== 'all') chips.push(filterChip(`Language: ${filters.language === '__none__' ? 'Unassigned' : resourceLanguageName(filters.language)}`, 'language'));
+    if (filters.rating !== 'all') chips.push(filterChip(filters.rating === 'unrated' ? 'Unrated' : 'Rating: ' + filters.rating + '/10', 'rating'));
+    if (filters.status !== 'all') chips.push(filterChip(`Status: ${resourceStatusNames[filters.status]}`, 'status'));
+    if (filters.topic !== 'all') chips.push(filterChip(`Legacy topic: ${filters.topic}`, 'topic'));
+    for (const id of filters.tags) chips.push(filterChip(`Tag: ${id === '__none__' ? 'Untagged' : resourceTag(id).name}`, 'tag', id));
+    for (const id of filters.decks) chips.push(filterChip(`Deck: ${id === '__none__' ? 'No deck' : resourceDeck(id).name}`, 'deck', id));
+    if (filters.activeDeck) chips.push(filterChip(`Deck view: ${resourceDeck(filters.activeDeck).name}`, 'activeDeck', filters.activeDeck));
     $('#resourceFilterChips').innerHTML = chips.join('');
     $('#clearResourceFilters').hidden = chips.length === 0;
   }
 
-  function resourceRow(item) {
-    const archived = item.status === 'completed';
-    const safeUrl = safeResourceUrl(item.url);
-    const title = safeUrl ? `<a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" data-resource-user-content>${esc(item.name)}</a>` : `<span data-resource-user-content>${esc(item.name)}</span>`;
-    const type = resourceType(item.type);
-    const emoji = item.emoji || defaultResourceEmoji(item);
-    const tags = (item.tag_ids || []).slice(0, 3).map(id => `<button type="button" class="resource-taxonomy-chip" data-resource-filter-tag="${esc(id)}" data-resource-user-content>${resourceTag(id).emoji ? `${esc(resourceTag(id).emoji)} ` : ''}${esc(resourceTag(id).name)}</button>`).join('');
-    const decks = (item.deck_ids || []).slice(0, 2).map(id => `<button type="button" class="resource-taxonomy-chip deck" data-resource-filter-deck="${esc(id)}" data-resource-user-content>${resourceDeck(id).emoji ? `${esc(resourceDeck(id).emoji)} ` : ''}${esc(resourceDeck(id).name)}</button>`).join('');
-    const overflow = Math.max(0, (item.tag_ids || []).length - 3) + Math.max(0, (item.deck_ids || []).length - 2);
-    return `<article class="resource-card${selectedResourceIds.has(item.id) ? ' selected' : ''}" data-resource-id="${esc(item.id)}"><label class="resource-select"><input type="checkbox" data-resource-select ${selectedResourceIds.has(item.id) ? 'checked' : ''} aria-label="选择 ${esc(item.name)}"><span></span></label><span class="resource-card-icon" aria-hidden="true">${esc(emoji)}</span><div class="resource-card-body"><h3>${title}</h3>${item.description ? `<p class="resource-description" data-resource-user-content>${esc(item.description)}</p>` : ''}<div class="resource-meta"><span class="resource-tag" data-resource-user-content>${esc(type.name)}</span>${item.language_id != null ? `<span data-resource-user-content>${esc(item.language)}</span>` : ''}<span>${esc(resourceStatusNames[item.status] || '')}</span></div><div class="resource-taxonomy-chips">${decks}${tags}${overflow ? `<span class="resource-chip-overflow">+${overflow}</span>` : ''}</div></div><div class="resource-card-footer"><span>${archived && item.completed_at ? `完成于 ${esc(formatResourceDate(item.completed_at))}` : ''}</span><div class="resource-actions"><button class="btn" type="button" data-resource-action="details">详情</button><button class="btn" type="button" data-resource-action="edit">编辑</button>${archived ? `<button class="btn" type="button" data-resource-action="restore">恢复</button>` : item.status === 'backlog' ? `<button class="btn primary" type="button" data-resource-action="start">开始</button>` : `<button class="btn" type="button" data-resource-action="backlog">稍后</button><button class="btn primary" type="button" data-resource-action="complete">完成</button>`}</div></div></article>`;
+  function resourceRow(item, { showStatus }) {
+    const title = esc(item.name);
+    const tags = (item.tag_ids || []).slice(0, 2).map(id => `<button class="desk-card-tag" type="button" data-resource-filter-tag="${esc(id)}" data-resource-user-content>${esc(resourceTag(id).name)}</button>`).join('');
+    const notes = item.murmurs?.length || 0;
+    const latest = (item.murmurs || []).reduce((newest, note) => !newest || note.created_at > newest.created_at ? note : newest, null);
+    const description = (item.description || '').trim();
+    const { kind, size } = resourcePaper(item.type, item.name, description, latest, (item.tag_ids?.length || 0) + Number(item.rating != null));
+    const id = esc(item.id);
+    const accessory = kind === 'scrap' && size !== 'small' ? 'tape' : kind === 'folder' && size !== 'small' ? 'clip' : '';
+    const actionIcons = { edit: 'pencil', move: 'folder', delete: 'trash' };
+    const action = (verb, label, style = 'doc-ghost') => `<button class="doc-button ${style}" type="button" data-resource-action="${verb}">${actionIcons[verb] ? toolbarIcon(actionIcons[verb]) : ''}${label}</button>`;
+    const scope = reorderScope();
+    const reorder = scope && scope !== 'desk';
+    return `<div class="resource-card-shell" data-resource-id="${id}" data-paper-size="${size}"><article class="resource-card desk-resource-card" data-paper-size="${size}" data-stock="${kind}">
+      ${paperFace(kind, 'resource:' + id, { accessory, style: item.paper_style })}
+      <header class="desk-card-head">${reorder ? orderHandle(item.id, item.name, false) : ''}<span class="desk-card-emoji" aria-hidden="true">${esc(item.emoji || defaultResourceEmoji(item))}</span>
+      <details class="desk-resource-menu"><summary class="doc-button doc-ghost doc-icon-button" aria-label="Actions for ${title}">${toolbarIcon('ellipsis')}</summary><div class="archive-menu-actions">
+        ${reorder ? '<button class="doc-button doc-ghost" type="button" data-shift-order="-1">Move earlier</button><button class="doc-button doc-ghost" type="button" data-shift-order="1">Move later</button>' : ''}
+        ${action('edit', 'Edit')}${action('move', 'Move to decks')}
+        ${item.status === 'active' ? action('complete', 'Mark completed') + action('backlog', 'Move to backlog') : item.status === 'completed' ? action('restore', 'Return to backlog') : action('start', 'Mark in progress')}
+        ${action('delete', 'Delete', 'doc-destructive')}
+      </div></details></header>
+      <h3><button class="desk-card-title" type="button" data-resource-action="details" lang="${contentLanguage(item.name, item.legacy_language === 'ja' || languageLabel(item) === 'Japanese' ? 'ja' : 'en')}" data-resource-user-content>${title}</button></h3>
+      <p class="desk-card-meta"><span data-resource-user-content>${esc(resourceTypeName(item.type))}</span>${item.language_id || item.legacy_language ? ` · <span data-resource-user-content>${esc(languageLabel(item))}</span>` : ''}</p>
+      ${description ? `<p class="desk-card-description" lang="${contentLanguage(description, languageLabel(item) === 'Japanese' ? 'ja' : 'en')}" data-resource-user-content>${esc(description.slice(0, 280))}</p>` : ''}
+      ${latest && size !== 'small' ? `<p class="desk-card-murmur" lang="${contentLanguage(latest.text)}" data-resource-user-content>${esc(latest.text.slice(0, 150))}</p>` : ''}
+      ${showStatus || item.rating != null || notes ? `<div class="desk-card-footer">${showStatus ? `<span>${esc(resourceStatusNames[item.status] || 'Backlog')}</span>` : ''}${item.rating == null ? '' : `<span class="desk-card-rating">${item.rating}/10</span>`}${notes ? `<span>${notes} ${notes === 1 ? 'murmur' : 'murmurs'}</span>` : ''}</div>` : ''}
+      ${tags ? `<div class="desk-card-tags">${tags}${item.tag_ids.length > 2 ? `<span>+${item.tag_ids.length - 2}</span>` : ''}</div>` : ''}
+    </article></div>`;
   }
+
+  const resourceGrouping = $('#resourceGrouping');
+  function applyManualOrder(items, ids, getId) {
+    const positions = new Map((ids || []).map((id, index) => [id, index]));
+    return [...items].sort((a, b) => (positions.get(getId(a)) ?? Infinity) - (positions.get(getId(b)) ?? Infinity));
+  }
+  const stackOrderScope = key => key === 'unsorted' || key.startsWith('deck:');
+  const orderFiltersActive = filters => filters.query || filters.tags.size || filters.decks.size || filters.activeDeck ||
+    ['type', 'language', 'status', 'topic', 'rating'].some(key => filters[key] !== 'all');
+  function reorderScope() {
+    if (interactionMode !== 'reorder' || orderSaving || detailResourceId) return '';
+    const filters = resourceFilterState();
+    if (filters.sort !== 'manual' || orderFiltersActive(filters)) return '';
+    if (!deskStackKey) return resourceGrouping.value === 'decks' ? 'desk' : '';
+    return stackOrderScope(deskStackKey) ? deskStackKey : '';
+  }
+  function orderItems(scope) {
+    if (scope === 'desk') return applyManualOrder(state.resourceDecks, state.collectionOrder?.desk ??
+      legacyDeskOrder.filter(key => key.startsWith('deck:')).map(key => key.slice(5)), item => item.id);
+    const members = state.resources.filter(item => scope === 'unsorted'
+      ? !item.deck_ids?.some(id => state.resourceDecks.some(deck => deck.id === id))
+      : item.deck_ids?.includes(scope.slice(5)));
+    const baseline = sortResources(members, 'updated');
+    return applyManualOrder(baseline, state.collectionOrder?.[scope], item => item.id);
+  }
+  function orderedStacks(stacks, sort) {
+    if (resourceGrouping.value !== 'decks') return stacks;
+    if (sort === 'manual') return applyManualOrder(stacks, orderItems('desk').map(item => 'deck:' + item.id), stack => stack.key);
+    const order = sortResources(state.resourceDecks, sort).map(deck => 'deck:' + deck.id);
+    return applyManualOrder(stacks, order, stack => stack.key);
+  }
+
+  function orderHandle(id, title, isDeck) {
+    const ids = isDeck ? orderItems('desk').map(item => item.id) : [];
+    const index = ids.indexOf(id);
+    const action = (step, label, disabled) => `<button type="button" class="doc-button doc-ghost" data-shift-order="${step}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+    return `<div class="${isDeck ? 'desk-stack-organize' : 'resource-order-controls'}">
+      <button class="doc-button doc-ghost" type="button" data-drag-stack aria-label="Drag ${esc(title)} or use arrow keys">${toolbarIcon('grip-vertical')}</button>
+      ${isDeck ? `<details class="desk-resource-menu"><summary class="doc-button doc-ghost" aria-label="Arrange ${esc(title)}">${toolbarIcon('ellipsis')}</summary>
+        <div class="archive-menu-actions">${action(-1, 'Move left', index <= 0)}${action(1, 'Move right', index >= ids.length - 1)}</div></details>` : ''}
+    </div>`;
+  }
+
+  function renderDeskStack(stack) {
+    const { items, key } = stack;
+    const cover = coverColors.includes(stack.cover) ? stack.cover : '';
+    const size = stack.title.length > 32 || items.length >= 8 ? 'large' : stack.title.length > 18 || items.length >= 4 ? 'medium' : 'small';
+    const kind = stack.kind === 'tag' ? 'scrap' : stack.kind === 'language' ? 'index' : 'stack';
+    const accessory = stack.kind === 'tag' ? 'washi' : items.length >= 8 ? 'clip' : '';
+    const layers = items.length >= 8 ? 4 : items.length >= 4 ? 3 : items.length ? 2 : 1;
+    return `<div class="desk-stack" data-stack-key="${esc(key)}" data-cover="${cover}" data-paper-size="${size}">
+      <button class="desk-stack-top" type="button" data-open-stack="${esc(key)}">
+        ${paperFace(kind, 'stack:' + esc(key), { layers, accessory, style: stack.paper_style })}<span class="desk-stack-icon" aria-hidden="true">${esc(stack.icon)}</span>
+        <strong data-user-content>${esc(stack.title)}</strong><span class="desk-stack-count">${items.length} ${items.length === 1 ? 'resource' : 'resources'}</span>
+      </button>
+      ${reorderScope() === 'desk' && key.startsWith('deck:') ? orderHandle(key.slice(5), stack.title, true) : ''}
+    </div>`;
+  }
+
+  let orderSaving = false;
+  async function saveManualOrder(scope, from, to, after) {
+    if (scope !== reorderScope() || !from || !to || from === to) return;
+    const ids = orderItems(scope).map(item => item.id);
+    if (!ids.includes(from) || !ids.includes(to)) return;
+    const next = ids.filter(id => id !== from);
+    next.splice(next.indexOf(to) + Number(after), 0, from);
+    if (next.every((id, index) => id === ids[index])) return;
+    const manual_order = { ...state.collectionOrder, [scope]: next };
+    orderSaving = true;
+    try {
+      await commitSync(client => client.put('settings', 'resources', { manual_order }), resourceEngine());
+    } finally {
+      orderSaving = false;
+      renderResources();
+      const attr = scope === 'desk' ? 'data-stack-key' : 'data-resource-id';
+      const value = scope === 'desk' ? 'deck:' + from : from;
+      document.querySelector(`[${attr}="${CSS.escape(value)}"] [data-drag-stack]`)?.focus({ preventScroll: true });
+    }
+  }
+
+  function displayDeskStage(stack, item) {
+    $('#collectionDesk').hidden = Boolean(stack || item);
+    $('#collectionStackStage').hidden = !stack || Boolean(item);
+    $('#resourceDetailDialog').hidden = !item;
+    if (!stack && !item) $('#collectionDesk').innerHTML = visibleStacks.map(renderDeskStack).join('') || '<p class="resource-empty">No matching resources.</p>';
+    if (stack && !item) {
+      const manual = $('#resourceSort').value === 'manual' && stackOrderScope(stack.key || '') &&
+        (interactionMode === 'reorder' || state.collectionOrder?.[stack.key]);
+      const rankByRating = manual || $('#resourceSort').value.startsWith('rating-');
+      const active = rankByRating ? stack.items : stack.items.filter(resource => resource.status !== 'completed');
+      const archived = rankByRating ? [] : stack.items.filter(resource => resource.status === 'completed');
+      $('#resourceActiveHeading').firstChild.nodeValue = rankByRating ? 'Resources ' : 'Up next ';
+      $('#resourceActiveCount').textContent = active.length;
+      $('#resourceCompletedCount').textContent = archived.length;
+      const showStatus = new Set(active.map(item => item.status)).size > 1;
+      $('#resourceActiveList').innerHTML = active.map(item => resourceRow(item, { showStatus })).join('');
+      $('#resourceArchiveList').innerHTML = archived.map(item => resourceRow(item, { showStatus: false })).join('');
+      const splitStatus = Boolean(active.length && archived.length);
+      $('#resourceActiveHeading').parentElement.hidden = !splitStatus;
+      $('#resourceArchiveHeading').parentElement.hidden = !splitStatus;
+      if (!stack.items.length) $('#resourceActiveList').innerHTML = '<p class="resource-empty">No resources in this stack.</p>';
+    }
+    if (item) renderDeskResourceDetail(item, stack);
+  }
+
+  function openCollectionStack(key) {
+    if (!deskStackKey && !detailResourceId) deskScroll = window.scrollY;
+    if (key !== deskStackKey) resetCollectionMode();
+    deskStackKey = key;
+    detailResourceId = '';
+    renderResources();
+    syncRouteState('resources');
+    window.scrollTo(0, 0);
+    $('#collectionStackTitle').focus({ preventScroll: true });
+    animateCollectionStage($('#collectionStackStage'));
+  }
+
+  function animateCollectionStage(stage) {
+    if (reducedMotion() || !stage.animate) return;
+    stage.animate([{ opacity: .65, transform: 'translateY(8px) scale(.985)' }, { opacity: 1, transform: 'none' }], {
+      duration: 250, easing: 'cubic-bezier(.22,.72,.25,1)',
+    });
+  }
+
+  resourceGrouping.onchange = () => {
+    resetCollectionMode();
+    deskStackKey = '';
+    detailResourceId = '';
+    activeResourceDeckId = '';
+    renderResources();
+    syncRouteState('resources', true);
+  };
 
   function renderResources() {
     const focused = captureResourceFocus($('#resourcesView'));
     fillResourceOptions();
-    renderResourceDeckNav();
     const topics = [...new Set(state.resources.map(item => item.topic).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
     const currentTopic = $('#resourceTopicFilter').value || 'all';
     $('#resourceTopicFilter').innerHTML = '<option value="all">全部旧主题</option>' + topics.map(topic => `<option value="${esc(topic)}" data-archive-user-content>${esc(topic)}</option>`).join('');
@@ -4174,36 +4865,107 @@ if (!FEATURES.conversation) {
     renderResourceFacet('tag');
     renderResourceFacet('deck');
     const filters = resourceFilterState();
-    visibleResources = sortResources(state.resources.filter(item => resourceMatches(item, filters)), filters.sort);
+    const filtered = sortResources(state.resources.filter(item => resourceMatches(item, filters)), filters.sort);
+    const grouping = resourceGrouping.value;
+    const allStacks = orderedStacks(collectionStacks(grouping, filtered, state.resourceDecks, state.resourceTags, { language: languageLabel }), filters.sort);
+    if (activeResourceDeckId && !deskStackKey && grouping === 'decks') deskStackKey = 'deck:' + activeResourceDeckId;
+    const narrowing = filters.query || filters.tags.size || filters.decks.size ||
+      ['type', 'language', 'status', 'topic', 'rating'].some(key => filters[key] !== 'all');
+    visibleStacks = narrowing && filtered.length !== state.resources.length ? allStacks.filter(entry => entry.items.length) : allStacks;
+    let stack = allStacks.find(entry => entry.key === deskStackKey);
+    if (!stack && deskStackKey === 'all') stack = { key: 'all', title: 'All resources', items: filtered };
+    const detail = state.resources.find(item => item.id === detailResourceId);
+    if (detailResourceId && !detail) detailResourceId = '';
+    if (!stack && detail) {
+      const deck = state.resourceDecks.find(entry => (detail.deck_ids || []).includes(entry.id));
+      stack = { key: deck ? 'deck:' + deck.id : 'unsorted', title: deck?.name || 'Unsorted', items: state.resources.filter(item => deck ? (item.deck_ids || []).includes(deck.id) : !(item.deck_ids || []).length) };
+    }
+    if (stack && filters.sort === 'manual' && stackOrderScope(stack.key || '')) {
+      stack.items = applyManualOrder(stack.items, orderItems(stack.key).map(item => item.id), item => item.id);
+    }
+    openStackItems = stack?.items || [];
+    visibleResources = stack?.items || filtered;
     const visibleIds = new Set(visibleResources.map(item => item.id));
     for (const id of selectedResourceIds) if (!visibleIds.has(id)) selectedResourceIds.delete(id);
-    const active = visibleResources.filter(item => item.status !== 'completed');
-    const archived = visibleResources.filter(item => item.status === 'completed');
     $('#resourceCount').textContent = state.resources.filter(item => item.status !== 'completed').length;
-    $('#resourceActiveCount').textContent = active.length;
-    $('#resourceCompletedCount').textContent = archived.length;
-    $('#resourceSummary').innerHTML = `<span><strong>${visibleResources.length}</strong> / ${state.resources.length} 项</span><span><strong>${state.resourceTags.length}</strong> 个标签</span><span><strong>${state.resourceDecks.length}</strong> 个收藏册</span>`;
-    $('#resourceResultsStatus').textContent = filters.activeDeck
-      ? `${resourceDeck(filters.activeDeck).name} 中有 ${visibleResources.length} 项符合当前条件。`
-      : `当前显示 ${visibleResources.length} 项，共 ${state.resources.length} 项。`;
-    const noData = state.resources.length === 0;
-    const noMatch = !noData && visibleResources.length === 0;
-    $('#resourceActiveList').innerHTML = active.length
-      ? `<div class="resource-card-grid">${active.map(resourceRow).join('')}</div>`
-      : `<div class="resource-empty">${noData ? '暂无资源' : noMatch ? '暂无结果' : '暂无待处理'}</div>`;
-    $('#resourceArchiveList').innerHTML = archived.length
-      ? `<div class="resource-card-grid">${archived.map(resourceRow).join('')}</div>`
-      : `<div class="resource-empty">${noMatch ? '暂无结果' : '暂无已完成'}</div>`;
+    $('#resourceResultsStatus').textContent = `Showing ${visibleResources.length} of ${state.resources.length} resources.`;
+    displayDeskStage(stack, detail);
     renderResourceFilterChips(filters);
-    const selectedVisible = visibleResources.filter(item => selectedResourceIds.has(item.id)).length;
-    $('#resourceSelectionCount').textContent = `已选 ${selectedVisible} 项`;
-    $('#resourceSelectAll').checked = Boolean(visibleResources.length && selectedVisible === visibleResources.length);
-    $('#resourceSelectAll').indeterminate = selectedVisible > 0 && selectedVisible < visibleResources.length;
-    $('#resourceSelectionBar').hidden = visibleResources.length === 0;
-    for (const selector of ['#clearResourceSelection', '#deleteSelectedResources']) $(selector).disabled = resourceBatchBusy || selectedVisible === 0;
-    renderResourceBatchValue();
+    renderSpotlight();
+    const atHome = !stack && !detail;
+    $('#resourcesView').dataset.deskContext = detail ? 'detail' : atHome ? 'home' : 'stack';
+    $('#backToDesk').hidden = atHome || Boolean(detail);
+    $('#deskGroupingLabel').hidden = !atHome;
+    resourceGrouping.hidden = !atHome;
+    $('#openResourceSettings').hidden = !atHome;
+    $('#collectionStackTitle').textContent = detail ? 'Collection Desk' : stack?.title || 'Collection Desk';
+    $('#deskContextCount').textContent = `${visibleResources.length} ${visibleResources.length === 1 ? 'resource' : 'resources'}`;
+    const search = $('#resourceSearch');
+    const searchLabel = atHome || detail ? 'Search resources' : stack.key === 'unsorted' ? 'Search Unsorted' :
+      stack.key?.startsWith('deck:') ? 'Search this deck' : 'Search this stack';
+    search.placeholder = searchLabel + '…';
+    search.setAttribute('aria-label', searchLabel);
+    $('#deskOrderHint').innerHTML = toolbarIcon('grip-vertical') + (orderSaving ? 'Saving order…' :
+      orderFiltersActive(filters) ? 'Clear filters to reorder' : 'Drag to reorder');
+    $('#deskAddMenu').hidden = !atHome;
+    $('#addResource').hidden = !stack || Boolean(detail);
+    if (detail || (!stack && interactionMode === 'select')) resetCollectionMode();
+    updateResourceSelection();
     applyInterfaceLanguage($('#resourcesView'));
     restoreResourceFocus(focused);
+  }
+
+  function resetCollectionMode() {
+    if (interactionMode === 'reorder') finishOrderDrag(false);
+    interactionMode = 'browse';
+    selectedResourceIds.clear();
+  }
+
+  function updateResourceSelection() {
+    const stage = $('#collectionStackStage');
+    const bar = $('#resourceSelectionBar');
+    const toggle = $('#toggleResourceSelection');
+    const inStack = !stage.hidden;
+    const active = inStack && interactionMode === 'select';
+    const reordering = interactionMode === 'reorder';
+    const browse = interactionMode === 'browse';
+    const home = $('#resourcesView').dataset.deskContext === 'home';
+    $('#resourcesView').dataset.interactionMode = interactionMode;
+    $('#resourceSort').disabled = reordering;
+    resourceGrouping.disabled = reordering;
+    $('#collectionModeToolbar').hidden = !home && !inStack;
+    $('#collectionBrowseActions').hidden = !browse;
+    $('#organizeStacks').hidden = home ? state.resourceDecks.length < 2 : !stackOrderScope(deskStackKey) || visibleResources.length < 2;
+    $('#manageResourceDecks').hidden = !home;
+    $('#deskOrderHint').hidden = !reordering;
+    $('#doneOrganizing').hidden = browse;
+    $('#doneOrganizing').disabled = orderSaving || resourceBatchBusy;
+    toggle.hidden = !inStack || !visibleResources.length;
+    stage.toggleAttribute('data-selecting', active);
+    bar.hidden = !active;
+
+    for (const card of stage.querySelectorAll('.resource-card-shell')) {
+      const selected = active && selectedResourceIds.has(card.dataset.resourceId);
+      card.toggleAttribute('data-selected', selected);
+      const title = card.querySelector('.desk-card-title');
+      if (active) title.setAttribute('aria-pressed', String(selected));
+      else {
+        title.removeAttribute('aria-pressed');
+        card.removeAttribute('data-selection-hover');
+      }
+    }
+    const count = selectedResourceIds.size;
+    $('#resourceSelectionCount').textContent = `${count} selected`;
+    const selectAll = $('#resourceSelectAll');
+    const allSelected = count > 0 && count === visibleResources.length;
+    selectAll.disabled = resourceBatchBusy || !visibleResources.length;
+    selectAll.innerHTML = toolbarIcon(allSelected ? 'x' : 'square-check') +
+      `<span>${allSelected ? 'Deselect all' : 'Select all'}</span>`;
+    selectAll.title = allSelected ? 'Deselect all selected resources' : 'Select all filtered results';
+    for (const menu of bar.querySelectorAll('[data-bulk-menu]')) {
+      menu.hidden = !count || resourceBatchBusy;
+      if (menu.hidden) menu.open = false;
+    }
   }
 
   function openResourceDialog(item = null) {
@@ -4219,7 +4981,7 @@ if (!FEATURES.conversation) {
     $('#resourceStatus').value = ['backlog', 'active', 'completed'].includes(item?.status) ? item.status : 'backlog';
     $('#resourceLanguage').value = item?.language_id || '';
     if (item?.legacy_language && item.language_id == null) {
-      $('#resourceLanguage').insertAdjacentHTML('beforeend', `<option value="__legacy__" data-archive-user-content>待映射：${esc(item.legacy_language)}</option>`);
+      $('#resourceLanguage').insertAdjacentHTML('beforeend', `<option value="__legacy__" data-archive-user-content>Needs mapping: ${esc(item.legacy_language)}</option>`);
       $('#resourceLanguage').value = '__legacy__';
     }
     $('#resourceTopic').value = item?.topic || '';
@@ -4228,20 +4990,57 @@ if (!FEATURES.conversation) {
     resourceDraftDeckIds.clear();
     for (const id of item?.tag_ids || []) resourceDraftTagIds.add(id);
     for (const id of item?.deck_ids || []) resourceDraftDeckIds.add(id);
+    if (!item && deskStackKey.includes(':')) {
+      const separator = deskStackKey.indexOf(':');
+      const kind = deskStackKey.slice(0, separator), id = deskStackKey.slice(separator + 1);
+      if (kind === 'deck' && state.resourceDecks.some(deck => deck.id === id)) resourceDraftDeckIds.add(id);
+      if (kind === 'tag' && state.resourceTags.some(tag => tag.id === id)) resourceDraftTagIds.add(id);
+      if (kind === 'language' && state.resourceLanguages.some(language => language.id === id)) $('#resourceLanguage').value = id;
+    }
     $('#resourceTagSearch').value = '';
     $('#resourceDeckSearch').value = '';
     renderResourceDraftTaxonomy('tag');
     renderResourceDraftTaxonomy('deck');
-    $('#resourceAdvanced').open = Boolean(item && (item.url || item.description || item.language_id || item.legacy_language ||
-      item.topic || item.emoji || item.tag_ids?.length || item.deck_ids?.length));
+    $('#resourcePaperStyle').innerHTML = `<paper-style-picker data-value="${esc(item?.paper_style || '')}" data-default="paper"></paper-style-picker>`;
+    const picker = $('#resourcePaperStyle paper-style-picker');
+    const previewItem = () => ({
+      type: $('#resourceType').value, name: $('#resourceName').value.trim() || 'Untitled resource',
+      language_id: $('#resourceLanguage').value === '__legacy__' ? '' : $('#resourceLanguage').value,
+      legacy_language: $('#resourceLanguage').value === '__legacy__' ? item?.legacy_language : '',
+      description: $('#resourceDescription').value.trim(), emoji: resourceEmojiDraft,
+    });
+    const previewPaper = () => {
+      const draft = previewItem();
+      const { kind, size } = resourcePaper(draft.type, draft.name, draft.description, null, resourceDraftTagIds.size);
+      return { kind, accessory: size === 'small' ? '' : kind === 'scrap' ? 'tape' : kind === 'folder' ? 'clip' : '' };
+    };
+    picker.defaultStock = () => ({ ticket: 'receipt', book: 'card', scrap: 'paper', audio: 'index-card',
+      course: 'pad', index: 'index-card', folder: 'graph' })[previewPaper().kind] || 'paper';
+    picker.defaultDecoration = () => ({ tape: 'Masking tape', clip: 'Paper clip' })[previewPaper().accessory] || 'No decoration';
+    picker.renderCard = (style, mini) => {
+      const draft = previewItem();
+      const { kind, accessory } = previewPaper();
+      const paper = paperFace(kind, 'resource-preview:' + (mini ? 'mini:' : 'card:') + esc(item?.id || 'new'), { accessory, style });
+      if (mini) return paper;
+      const language = draft.language_id || draft.legacy_language ? ' · ' + esc(languageLabel(draft)) : '';
+      return `<article class="desk-resource-card appearance-card" data-stock="${kind}">${paper}
+        <span class="desk-card-emoji" aria-hidden="true">${esc(draft.emoji || defaultResourceEmoji(draft))}</span>
+        <h3 class="desk-card-title" data-resource-user-content>${esc(draft.name)}</h3>
+        <p class="desk-card-meta" data-resource-user-content>${esc(resourceTypeName(draft.type))}${language}</p>
+        ${draft.description ? `<p class="desk-card-description" data-resource-user-content>${esc(draft.description)}</p>` : ''}
+      </article>`;
+    };
+    $('#resourceTopic').closest('details').open = false;
     prepareResourceEmojiEditor(item);
+    picker.preview();
     resourceComposerBaseline = resourceComposerValue();
     resourceComposer.hidden = false;
+    resourceComposer.showModal();
     $('#resourceName').focus();
-    resourceComposer.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
   }
 
   function closeResourceComposer() {
+    resourceComposer.close();
     resourceComposer.hidden = true;
     $('#resourceForm').reset();
     $('#resourceEditId').value = '';
@@ -4263,6 +5062,7 @@ if (!FEATURES.conversation) {
       topic: $('#resourceTopic').value.trim(),
       description: $('#resourceDescription').value.trim(),
       emoji: resourceEmojiDraft,
+      paperStyle: $('#resourcePaperStyle paper-style-picker')?.value || '',
       tags: [...resourceDraftTagIds].sort(),
       decks: [...resourceDraftDeckIds].sort(),
     };
@@ -4286,11 +5086,23 @@ if (!FEATURES.conversation) {
     return true;
   }
 
+  const refreshResourceAppearance = event => {
+    if (event.target.closest('paper-style-picker')) return;
+    $('#resourcePaperStyle paper-style-picker')?.preview();
+  };
+  resourceComposer.addEventListener('input', refreshResourceAppearance);
+  resourceComposer.addEventListener('change', refreshResourceAppearance);
+  $('#cancelResourceFooter').onclick = () => $('#cancelResource').click();
   $('#addResource').onclick = () => openResourceDialog();
+  $('#addDeskResource').onclick = () => openResourceDialog();
   $('#openResourceSettings').onclick = () => activateView('resource-settings');
   $('#closeResourceSettings').onclick = () => activateView('resources');
-  $('#syncResources').onclick = () => pushAllToCloud({ announce: true });
   $('#resourceLanguage').addEventListener('change', () => { resourceLanguageMapped = $('#resourceLanguage').value !== '__legacy__'; });
+  resourceComposer.oncancel = event => {
+    event.preventDefault();
+    if ($('#resourcePaperStyle paper-style-picker')?.close(false)) return;
+    if (!resourceFormBusy) $('#cancelResource').click();
+  };
   $('#cancelResource').onclick = async () => {
     const dirty = resourceComposerBaseline !== null &&
       JSON.stringify(resourceComposerValue()) !== JSON.stringify(resourceComposerBaseline);
@@ -4306,17 +5118,41 @@ if (!FEATURES.conversation) {
     renderResourceDraftTaxonomy('tag');
     renderResourceDraftTaxonomy('deck');
     prepareResourceEmojiEditor();
+    $('#resourcePaperStyle paper-style-picker').reset();
     $('#resourceName').focus();
   };
   for (const kind of ['tag', 'deck']) {
     const search = $(kind === 'tag' ? '#resourceTagSearch' : '#resourceDeckSearch');
-    search.oninput = () => renderResourceDraftTaxonomy(kind);
+    const field = search.closest('fieldset');
+    const options = field.querySelector('.resource-taxonomy-options');
+    search.setAttribute('aria-controls', options.id);
+    field.addEventListener('focusin', event => {
+      if (event.target === search) renderResourceDraftTaxonomy(kind);
+    });
+    const dismissOptions = () => {
+      options.hidden = true;
+      search.setAttribute('aria-expanded', 'false');
+    };
+    resourceComposer.addEventListener('pointerdown', event => {
+      if (!field.contains(event.target)) dismissOptions();
+    });
+    resourceComposer.addEventListener('focusin', event => {
+      // WebKit temporarily focuses the dialog itself before activating a clicked option.
+      if (event.target !== resourceComposer && !field.contains(event.target)) dismissOptions();
+    });
+    field.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || options.hidden) return;
+      event.stopPropagation(); event.preventDefault();
+      search.focus();
+      dismissOptions();
+    });
+    search.onclick = search.oninput = () => renderResourceDraftTaxonomy(kind);
     search.onkeydown = event => {
       if (!['Enter', 'ArrowDown'].includes(event.key)) return;
-      const options = $(kind === 'tag' ? '#resourceTagOptions' : '#resourceDeckOptions');
+      if (options.hidden && event.key === 'ArrowDown') renderResourceDraftTaxonomy(kind);
       const first = options.querySelector('button,[data-resource-draft-tag],[data-resource-draft-deck]');
-      if (!first) return;
       event.preventDefault();
+      if (!first) return;
       if (event.key === 'ArrowDown') first.focus();
       else if (first.matches('button')) first.click();
       else {
@@ -4332,6 +5168,9 @@ if (!FEATURES.conversation) {
       const selected = kind === 'tag' ? resourceDraftTagIds : resourceDraftDeckIds;
       input.checked ? selected.add(input.dataset[`resourceDraft${kind[0].toUpperCase()}${kind.slice(1)}`]) :
         selected.delete(input.dataset[`resourceDraft${kind[0].toUpperCase()}${kind.slice(1)}`]);
+      const search = $(kind === 'tag' ? '#resourceTagSearch' : '#resourceDeckSearch');
+      search.value = '';
+      search.focus();
       renderResourceDraftTaxonomy(kind);
       return;
     }
@@ -4359,18 +5198,21 @@ if (!FEATURES.conversation) {
       if (!button) continue;
       const selected = kind === 'tag' ? resourceDraftTagIds : resourceDraftDeckIds;
       selected.delete(button.dataset[`removeResourceDraft${kind[0].toUpperCase()}${kind.slice(1)}`]);
+      $(kind === 'tag' ? '#resourceTagSearch' : '#resourceDeckSearch').focus();
       renderResourceDraftTaxonomy(kind);
       return;
     }
   };
   $('#resourceForm').onsubmit = async event => {
     event.preventDefault();
+    if ($('#resourcePaperStyle paper-style-picker[data-editing]')) return;
     if (resourceFormBusy) return;
     const id = $('#resourceEditId').value;
     const existing = state.resources.find(item => item.id === id);
     if (id && !existing) return notify('该资源已删除或缺失，请先处理同步状态；表单输入已保留。', 'error');
     const language = $('#resourceLanguage').value;
     const item = existing ? { ...existing } : { id: crypto.randomUUID(), status: 'backlog', completed_at: '', tag_ids: [], deck_ids: [] };
+    item.paper_style = $('#resourcePaperStyle paper-style-picker').value || null;
     const status = $('#resourceStatus').value;
     Object.assign(item, { name: $('#resourceName').value.trim(), url: $('#resourceUrl').value.trim(), type: $('#resourceType').value,
       language_id: language === '__legacy__' ? null : language || null,
@@ -4388,7 +5230,7 @@ if (!FEATURES.conversation) {
     resourceFormBusy = true;
     $('#resourceForm').inert = true;
     try {
-      const changes = editedFields(item, resourceEditOriginal, ['name', 'url', 'type', 'language_id', 'legacy_language', 'topic', 'description', 'emoji', 'tag_ids', 'deck_ids', 'status', 'completed_at']);
+      const changes = editedFields(item, resourceEditOriginal, ['name', 'url', 'type', 'language_id', 'legacy_language', 'topic', 'description', 'emoji', 'tag_ids', 'deck_ids', 'status', 'completed_at', 'paper_style']);
       if (!await syncResource(changes, existing ? 'PATCH' : 'POST')) return;
       closeResourceComposer();
       save(); renderResources();
@@ -4401,49 +5243,203 @@ if (!FEATURES.conversation) {
     } finally { resourceFormBusy = false; $('#resourceForm').inert = false; }
   };
   const updateResourceFilters = () => { renderResources(); syncRouteState('resources', true); };
-  $('#resourceSearch').oninput = updateResourceFilters;
-  for (const selector of ['#resourceTopicFilter', '#resourceTypeFilter', '#resourceLanguageFilter', '#resourceStatusFilter', '#resourceSort']) {
+  for (const selector of ['#resourceTopicFilter', '#resourceTypeFilter', '#resourceLanguageFilter', '#resourceStatusFilter', '#resourceRatingFilter', '#resourceSort']) {
     $(selector).onchange = updateResourceFilters;
   }
-  function openResourceDetail(item) {
-    const type = resourceType(item.type);
+  let editingMurmurId = '', murmurTimelineSignature = '';
+  let deskDetailBusy = false;
+  function resetMurmurForm() {
+    editingMurmurId = '';
+    $('#murmurForm').reset();
+    $('#murmurForm').hidden = true;
+  }
+
+  function renderDeskResourceDetail(item, stack) {
     const safeUrl = safeResourceUrl(item.url);
-    const tagButtons = (item.tag_ids || []).map(id => `<button type="button" class="resource-taxonomy-chip" data-resource-filter-tag="${esc(id)}">${resourceTag(id).emoji ? `${esc(resourceTag(id).emoji)} ` : ''}${esc(resourceTag(id).name)}</button>`).join('') || '未设置';
-    const deckButtons = (item.deck_ids || []).map(id => `<button type="button" class="resource-taxonomy-chip deck" data-resource-filter-deck="${esc(id)}">${resourceDeck(id).emoji ? `${esc(resourceDeck(id).emoji)} ` : ''}${esc(resourceDeck(id).name)}</button>`).join('') || '未加入';
+    const link = $('#openResourceDetailLink');
+    link.hidden = !safeUrl;
+    if (safeUrl) link.href = safeUrl;
     $('#resourceDetailEmoji').textContent = item.emoji || defaultResourceEmoji(item);
     $('#resourceDetailName').textContent = item.name;
+    $('#resourceDetailName').lang = contentLanguage(item.name, languageLabel(item) === 'Japanese' ? 'ja' : 'en');
+    $('#detailStackName').textContent = stack?.title || 'Resources';
+    const siblings = openStackItems.some(resource => resource.id === item.id) ? openStackItems : [item, ...openStackItems];
+    $('#detailStackResources').innerHTML = siblings.map(resource =>
+      `<button class="doc-button doc-ghost" type="button" data-detail-resource="${esc(resource.id)}"${resource.id === item.id ? ' aria-current="true"' : ''} data-user-content>${esc(resource.name)}</button>`).join('');
     $('#resourceDetailDescription').textContent = item.description || '';
+    $('#resourceDetailDescription').lang = contentLanguage(item.description || '', languageLabel(item) === 'Japanese' ? 'ja' : 'en');
     $('#resourceDetailDescription').hidden = !item.description;
-    $('#resourceDetailMeta').innerHTML = `<div><dt>类型</dt><dd>${esc(type.name)}</dd></div><div><dt>旧主题</dt><dd data-resource-user-content>${esc(item.topic || '未设置')}</dd></div><div><dt>语言</dt><dd>${esc(item.language || '不限语言')}</dd></div><div><dt>状态</dt><dd>${esc(resourceStatusNames[item.status] || '未设置')}</dd></div><div class="wide"><dt>标签</dt><dd class="resource-taxonomy-chips">${tagButtons}</dd></div><div class="wide"><dt>收藏册</dt><dd class="resource-taxonomy-chips">${deckButtons}</dd></div><div class="wide"><dt>链接</dt><dd>${safeUrl ? `<a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(item.url)}</a>` : '未设置'}</dd></div>`;
-    applyInterfaceLanguage($('#resourceDetailDialog'));
-    $('#openResourceDetailLink').hidden = !safeUrl;
-    if (safeUrl) $('#openResourceDetailLink').href = safeUrl;
-    $('#editResourceDetail').dataset.resourceId = item.id;
-    $('#deleteResourceDetail').dataset.resourceId = item.id;
-    $('#resourceDetailDialog').showModal();
+    const metadata = [
+      ['Type', resourceTypeName(item.type)], ['Language', languageLabel(item)], ['Legacy topic', item.topic],
+      ['Tags', (item.tag_ids || []).map(id => resourceTag(id).name).join(', ')],
+      ['Decks', (item.deck_ids || []).map(id => resourceDeck(id).name).join(', ')],
+      ['Added', item.created_at && formatResourceDate(item.created_at)], ['Updated', item.updated_at && formatResourceDate(item.updated_at)],
+      ['Completed', item.completed_at && formatResourceDate(item.completed_at)],
+    ];
+    $('#resourceDetailMeta').innerHTML = metadata.filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd data-resource-user-content>${esc(value)}</dd></div>`).join('');
+    $('#detailResourceStatus').value = item.status || 'backlog';
+    $('#ratingSegments').innerHTML = Array.from({ length: 10 }, (_, index) => {
+      const value = index + 1;
+      return `<button type="button" class="rating-segment" data-rating="${value}" aria-label="Rate ${value} out of 10" aria-pressed="${item.rating === value}" data-filled="${value <= item.rating}">${value}</button>`;
+    }).join('');
+    $('#ratingValue').textContent = item.rating == null ? 'Unrated' : item.rating + '/10';
+    $('#clearRating').hidden = item.rating == null;
+    const notes = [...(item.murmurs || [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const timelineSignature = JSON.stringify([item.id, notes]);
+    if (timelineSignature === murmurTimelineSignature) return;
+    murmurTimelineSignature = timelineSignature;
+    $('#murmurTimeline').innerHTML = notes.map(note =>
+      `<article class="murmur-note" data-paper-size="small" data-murmur-id="${esc(note.id)}" tabindex="-1">${paperFace('sticky', 'murmur:' + esc(item.id + ':' + note.id))}<header><time datetime="${esc(note.created_at)}" title="${esc(note.created_at)}">${esc(formatResourceDate(note.created_at))}</time>${note.updated_at !== note.created_at ? `<span title="${esc(note.updated_at)}">Edited</span>` : ''}
+      <button type="button" class="doc-button doc-ghost" data-murmur-action="edit">${toolbarIcon('pencil')}Edit</button><button type="button" class="doc-button doc-destructive" data-murmur-action="delete">${toolbarIcon('trash')}Delete</button></header>
+      <p lang="${contentLanguage(note.text)}" data-resource-user-content>${esc(note.text)}</p></article>`).join('') || '<p class="resource-empty">No murmurs yet.</p>';
   }
-  $('#closeResourceDetail').onclick = () => $('#resourceDetailDialog').close();
-  $('#editResourceDetail').onclick = event => { const item = state.resources.find(entry => entry.id === event.currentTarget.dataset.resourceId); $('#resourceDetailDialog').close(); if (item) openResourceDialog(item); };
-  $('#deleteResourceDetail').onclick = async event => {
-    const item = state.resources.find(entry => entry.id === event.currentTarget.dataset.resourceId);
-    if (!item || !await confirmAction(`删除“${item.name}”？资源会进入可恢复记录，Tags 与 Deck 不会被删除。`, { title: '删除资源', confirmLabel: '删除资源' })) return;
+
+  async function confirmDiscardMurmur() {
+    if ($('#murmurForm').hidden || !$('#murmurText').value.trim()) return true;
+    const note = state.resources.find(item => item.id === detailResourceId)?.murmurs?.find(item => item.id === editingMurmurId);
+    return $('#murmurText').value === note?.text ||
+      confirmAction('Discard the unsaved murmur?', { title: 'Discard changes', confirmLabel: 'Discard' });
+  }
+
+  async function openResourceDetail(item, murmurId = '') {
+    if (deskDetailBusy || !await confirmDiscardMurmur()) return;
+    if (!detailResourceId) stackScroll = window.scrollY;
+    if (!deskStackKey) {
+      deskScroll = window.scrollY;
+      const matches = visibleStacks.filter(stack => stack.items.some(resource => resource.id === item.id));
+      deskStackKey = matches[0]?.key || 'all';
+    }
+    resetMurmurForm();
+    detailResourceId = item.id;
+    renderResources();
+    syncRouteState('resources');
+    if (murmurId) {
+      requestAnimationFrame(() => {
+        if (detailResourceId !== item.id) return;
+        const note = document.querySelector(`[data-murmur-id="${CSS.escape(murmurId)}"]`);
+        note?.focus({ preventScroll: true });
+        note?.scrollIntoView({ block: 'center' });
+      });
+    } else { $('#resourceDetailName').focus({ preventScroll: true }); window.scrollTo(0, 0); }
+  }
+
+  async function closeResourceDetail() {
+    if (deskDetailBusy || !await confirmDiscardMurmur()) return;
+    const previous = detailResourceId;
+    resetMurmurForm();
+    detailResourceId = '';
+    renderResources();
+    syncRouteState('resources');
+    requestAnimationFrame(() => {
+      $('#collectionStackStage').querySelector(`[data-resource-id="${CSS.escape(previous)}"] .desk-card-title`)?.focus({ preventScroll: true });
+      window.scrollTo(0, stackScroll);
+    });
+  }
+
+  function currentDetailResource() {
+    return state.resources.find(entry => entry.id === detailResourceId);
+  }
+
+  async function saveDeskDetail(item, patch) {
+    if (!item || deskDetailBusy) return false;
+    deskDetailBusy = true;
+    try { return await updateResource(item, patch); }
+    finally { deskDetailBusy = false; }
+  }
+
+  function showMurmurForm(note = null) {
+    editingMurmurId = note?.id || '';
+    $('#murmurText').value = note?.text || '';
+    $('#murmurForm').hidden = false;
+    $('#murmurText').focus();
+  }
+
+  async function removeResourceItem(item) {
+    if (!item || !await confirmAction(`Delete “${item.name}”? The resource can be restored. Tags and decks will be kept.`, { title: 'Delete resource', confirmLabel: 'Delete' })) return;
     snapshotBackup('before-delete-resource');
-    if (!editableSyncRecord('resource', item.id, item)) return;
     if (await syncResource({ id: item.id, _syncCandidate: item._syncCandidate }, 'DELETE')) {
       selectedResourceIds.delete(item.id);
-      $('#resourceDetailDialog').close();
+      if (detailResourceId === item.id) {
+        detailResourceId = '';
+        resetMurmurForm();
+        syncRouteState('resources', true);
+      }
       save();
       renderResources();
     }
+  }
+
+  const openMoveResource = item => {
+    if (!item) return;
+    openResourceDialog(item);
+    if (!resourceComposer.open) return;
+    $('#resourceDeckSearch').focus();
   };
-  $('#resourceDetailDialog').onclick = event => { if (event.target === $('#resourceDetailDialog')) $('#resourceDetailDialog').close(); };
-  $('#resourcesView').onchange = event => {
-    if (event.target.matches('[data-resource-select]')) {
-      const id = event.target.closest('[data-resource-id]')?.dataset.resourceId;
-      event.target.checked ? selectedResourceIds.add(id) : selectedResourceIds.delete(id);
-      renderResources();
+  $('#backToDesk').onclick = () => {
+    const previous = deskStackKey;
+    resetCollectionMode();
+    deskStackKey = '';
+    activeResourceDeckId = '';
+    detailResourceId = '';
+    renderResources();
+    syncRouteState('resources');
+    animateCollectionStage($('#collectionDesk'));
+    requestAnimationFrame(() => {
+      $('#collectionDesk').querySelector(`[data-open-stack="${CSS.escape(previous)}"]`)?.focus({ preventScroll: true });
+      window.scrollTo(0, deskScroll);
+    });
+  };
+  $('#closeResourceDetail').onclick = closeResourceDetail;
+  $('#detailStackResources').onclick = event => {
+    const id = event.target.closest('[data-detail-resource]')?.dataset.detailResource;
+    const item = state.resources.find(entry => entry.id === id);
+    if (item && id !== detailResourceId) void openResourceDetail(item);
+  };
+  $('#editResourceDetail').onclick = () => { const item = currentDetailResource(); if (item) openResourceDialog(item); };
+  $('#moveResourceDetail').onclick = () => openMoveResource(currentDetailResource());
+  $('#deleteResourceDetail').onclick = () => removeResourceItem(currentDetailResource());
+  $('#detailResourceStatus').onchange = async event => {
+    const item = currentDetailResource(), status = event.target.value;
+    if (!await saveDeskDetail(item, { status, completed_at: status === 'completed' ? item?.completed_at || new Date().toISOString() : '' })) {
+      event.target.value = item?.status || 'backlog';
+    }
+  };
+  $('#ratingSegments').onclick = event => {
+    const value = event.target.closest('[data-rating]')?.dataset.rating;
+    if (value) void saveDeskDetail(currentDetailResource(), { rating: Number(value) });
+  };
+  $('#clearRating').onclick = () => saveDeskDetail(currentDetailResource(), { rating: null });
+  $('#addMurmur').onclick = async () => { if (await confirmDiscardMurmur()) showMurmurForm(); };
+  $('#cancelMurmur').onclick = async () => { if (await confirmDiscardMurmur()) resetMurmurForm(); };
+  $('#murmurForm').onsubmit = async event => {
+    event.preventDefault();
+    const item = currentDetailResource(), text = $('#murmurText').value.trim();
+    if (!item || !text || deskDetailBusy) return;
+    const notes = item.murmurs || [];
+    const previous = notes.find(note => note.id === editingMurmurId);
+    if (editingMurmurId && !previous) return notify('This murmur was removed. Your text is still here.', 'error');
+    if (!previous && notes.length >= 100) return notify('This resource already has 100 murmurs.', 'error');
+    const now = new Date().toISOString();
+    const note = { id: previous?.id || crypto.randomUUID(), text, created_at: previous?.created_at || now, updated_at: now };
+    const murmurs = [note, ...notes.filter(other => other.id !== note.id)];
+    if (new TextEncoder().encode(JSON.stringify(murmurs)).length > 60000) return notify('The murmurs for this resource exceed the storage limit.', 'error');
+    if (await saveDeskDetail(item, { murmurs })) resetMurmurForm();
+  };
+  $('#murmurTimeline').onclick = async event => {
+    const action = event.target.closest('[data-murmur-action]')?.dataset.murmurAction;
+    const id = event.target.closest('[data-murmur-id]')?.dataset.murmurId;
+    const note = currentDetailResource()?.murmurs?.find(entry => entry.id === id);
+    if (!note || !action || deskDetailBusy) return;
+    if (action === 'edit') {
+      if (await confirmDiscardMurmur()) showMurmurForm(note);
       return;
     }
+    if (!await confirmAction('Delete this murmur?', { title: 'Delete murmur', confirmLabel: 'Delete' })) return;
+    const current = currentDetailResource();
+    if (current && await saveDeskDetail(current, { murmurs: current.murmurs.filter(entry => entry.id !== id) }) && editingMurmurId === id) resetMurmurForm();
+  };
+
+  $('#resourcesView').onchange = event => {
     for (const kind of ['tag', 'deck']) {
       const input = event.target.closest(`[data-resource-filter-${kind}]`);
       if (!input) continue;
@@ -4455,10 +5451,25 @@ if (!FEATURES.conversation) {
     }
   };
   $('#resourcesView').onclick = async event => {
-    const deckNav = event.target.closest('[data-resource-deck]');
-    if (deckNav) {
-      activeResourceDeckId = deckNav.dataset.resourceDeck || '';
-      updateResourceFilters();
+    const card = interactionMode === 'select' && event.target.closest('.resource-card-shell');
+    if (card && (event.target.closest('.desk-card-title') ||
+        !event.target.closest('button, a, input, label, select, textarea, summary, .desk-resource-menu'))) {
+      const id = card.dataset.resourceId;
+      if (!resourceBatchBusy) {
+        if (selectedResourceIds.has(id)) selectedResourceIds.delete(id);
+        else selectedResourceIds.add(id);
+        updateResourceSelection();
+      }
+      return;
+    }
+    const stackButton = event.target.closest('[data-open-stack]');
+    if (stackButton) {
+      if (interactionMode === 'browse') return openCollectionStack(stackButton.dataset.openStack);
+      return;
+    }
+    const shift = event.target.closest('[data-shift-order]');
+    if (shift) {
+      moveOrderItem(orderCard(shift)?.id, Number(shift.dataset.shiftOrder));
       return;
     }
     const taxonomyTag = event.target.closest('[data-resource-filter-tag]');
@@ -4467,7 +5478,8 @@ if (!FEATURES.conversation) {
       const kind = taxonomyTag ? 'tag' : 'deck';
       const id = (taxonomyTag || taxonomyDeck).dataset[`resourceFilter${kind[0].toUpperCase()}${kind.slice(1)}`];
       (kind === 'tag' ? resourceFilterTagIds : resourceFilterDeckIds).add(id);
-      $('#resourceDetailDialog').close();
+      detailResourceId = '';
+      resetMurmurForm();
       updateResourceFilters();
       return;
     }
@@ -4476,6 +5488,7 @@ if (!FEATURES.conversation) {
       const kind = clear.dataset.clearResourceFilter, id = clear.dataset.filterId;
       if (kind === 'query') $('#resourceSearch').value = '';
       else if (['type', 'language', 'status', 'topic'].includes(kind)) $(`#resource${kind[0].toUpperCase()}${kind.slice(1)}Filter`).value = 'all';
+      else if (kind === 'rating') resourceRatingFilter.value = 'all';
       else if (kind === 'tag') resourceFilterTagIds.delete(id);
       else if (kind === 'deck') resourceFilterDeckIds.delete(id);
       else if (kind === 'activeDeck') activeResourceDeckId = '';
@@ -4487,57 +5500,366 @@ if (!FEATURES.conversation) {
     const item = state.resources.find(entry => entry.id === button.closest('[data-resource-id]')?.dataset.resourceId);
     if (!item) return;
     const action = button.dataset.resourceAction;
-    if (action === 'details') return openResourceDetail(item);
+    const menu = button.closest('.desk-resource-menu');
+    if (menu) menu.open = false;
+    if (action === 'details') {
+      if (interactionMode === 'browse') return openResourceDetail(item);
+      return;
+    }
     if (action === 'edit') return openResourceDialog(item);
+    if (action === 'move') return openMoveResource(item);
+    if (action === 'delete') return removeResourceItem(item);
     if (action === 'start') return updateResource(item, { status: 'active', completed_at: '' });
     if (action === 'backlog' || action === 'restore') return updateResource(item, { status: 'backlog', completed_at: '' });
     if (action === 'complete') return updateResource(item, { status: 'completed', completed_at: new Date().toISOString() });
   };
-  $('#resourceDetailMeta').onclick = event => $('#resourcesView').onclick(event);
-  $('#clearResourceFilters').onclick = () => {
+  function resetDeskFilters() {
     $('#resourceSearch').value = '';
-    for (const selector of ['#resourceTypeFilter', '#resourceLanguageFilter', '#resourceStatusFilter', '#resourceTopicFilter']) $(selector).value = 'all';
+    for (const selector of ['#resourceTypeFilter', '#resourceLanguageFilter', '#resourceStatusFilter', '#resourceTopicFilter', '#resourceRatingFilter']) $(selector).value = 'all';
     resourceFilterTagIds.clear();
     resourceFilterDeckIds.clear();
     activeResourceDeckId = '';
-    updateResourceFilters();
+  }
+  $('#clearResourceFilters').onclick = () => { resetDeskFilters(); updateResourceFilters(); };
+  $('#resourceSelectAll').onclick = () => {
+    if (selectedResourceIds.size === visibleResources.length) selectedResourceIds.clear();
+    else for (const item of visibleResources) selectedResourceIds.add(item.id);
+    updateResourceSelection();
   };
-  $('#resourceSelectAll').onchange = event => {
-    for (const item of visibleResources) event.target.checked ? selectedResourceIds.add(item.id) : selectedResourceIds.delete(item.id);
-    renderResources();
-  };
-  $('#clearResourceSelection').onclick = () => { selectedResourceIds.clear(); renderResources(); };
-
-  function renderResourceBatchValue() {
-    const action = $('#resourceBatchAction').value;
-    const target = $('#resourceBatchValue');
-    const previous = target.value;
-    target.hidden = !action || action === 'delete';
-    if (!action || action === 'delete') {
-      target.innerHTML = '';
-    } else if (action === 'status') {
-      target.innerHTML = Object.entries(resourceStatusNames).map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
-    } else if (action === 'type') {
-      target.innerHTML = state.resourceTypes.map(item => `<option value="${esc(item.id)}" data-archive-user-content>${item.emoji ? `${esc(item.emoji)} ` : ''}${esc(item.name)}</option>`).join('');
-    } else {
-      const items = action.includes('tags') ? state.resourceTags : state.resourceDecks;
-      target.innerHTML = items.map(item => `<option value="${esc(item.id)}" data-archive-user-content>${item.emoji ? `${esc(item.emoji)} ` : ''}${esc(item.name)}</option>`).join('');
+  $('#toggleResourceSelection').onclick = () => setCollectionMode('select');
+  for (const type of ['pointerover', 'pointerout']) {
+    $('#collectionStackStage').addEventListener(type, event => {
+      if (interactionMode !== 'select' || event.pointerType !== 'mouse') return;
+      const card = event.target.closest('.resource-card-shell');
+      if (!card || card.contains(event.relatedTarget)) return;
+      card.toggleAttribute('data-selection-hover', type === 'pointerover');
+    });
+  }
+  const deskGrid = $('#collectionDesk');
+  paperLayout(deskGrid, 28);
+  for (const grid of [$('#resourceActiveList'), $('#resourceArchiveList')]) paperLayout(grid, 20);
+  paperLayout($('#murmurTimeline'));
+  function setCollectionMode(mode) {
+    if (mode === interactionMode || orderSaving || resourceBatchBusy) return;
+    const previous = interactionMode;
+    resetCollectionMode();
+    interactionMode = mode;
+    if (mode === 'reorder') {
+      if (!deskStackKey) resourceGrouping.value = 'decks';
+      $('#resourceSort').value = 'manual';
+      syncRouteState('resources', true);
     }
-    if ([...target.options].some(option => option.value === previous)) target.value = previous;
-    updateResourceBatchButton();
+    $('#deskFilters').open = false;
+    renderResources();
+    const focus = mode !== 'browse' ? '#doneOrganizing' :
+      previous === 'select' ? '#toggleResourceSelection' : '#organizeStacks';
+    $(focus).focus({ preventScroll: true });
   }
-  function updateResourceBatchButton() {
-    const action = $('#resourceBatchAction').value;
-    const target = $('#resourceBatchValue');
-    $('#applyResourceBatchAction').disabled = resourceBatchBusy || !selectedResourceIds.size || !action || (!target.hidden && !target.value);
+  $('#organizeStacks').onclick = () => setCollectionMode('reorder');
+  $('#doneOrganizing').onclick = () => setCollectionMode('browse');
+  const reorderBoard = $('#resourcesView');
+  function orderCard(target) {
+    const scope = reorderScope();
+    const element = scope === 'desk' ? target?.closest('[data-stack-key^="deck:"]') : target?.closest('#resourceActiveList > [data-resource-id]');
+    return element && scope ? { id: scope === 'desk' ? element.dataset.stackKey.slice(5) : element.dataset.resourceId, element } : null;
   }
-  $('#resourceBatchAction').onchange = renderResourceBatchValue;
-  $('#resourceBatchValue').onchange = updateResourceBatchButton;
+  function moveOrderItem(id, step) {
+    const scope = reorderScope();
+    if (!scope || !id) return;
+    const items = orderItems(scope);
+    const target = items[items.findIndex(item => item.id === id) + step];
+    if (target) void saveManualOrder(scope, id, target.id, step > 0);
+  }
+  let drag = null;
+  function updateDropMarker() {
+    const target = orderCard(document.elementFromPoint(drag.x, drag.y));
+    const card = target?.id !== drag.from.id ? target : null;
+    if (drag.target?.element !== card?.element) drag.target?.element.removeAttribute('data-drop-target');
+    drag.target = card;
+    if (!card) return;
+    const bounds = card.element.getBoundingClientRect();
+    const source = drag.from.element.getBoundingClientRect();
+    const sameRow = Math.min(bounds.bottom, source.bottom) > Math.max(bounds.top, source.top);
+    drag.after = sameRow ? drag.x > bounds.left + bounds.width / 2 : drag.y > bounds.top + bounds.height / 2;
+    const marker = drag.after ? 'after' : 'before';
+    if (card.element.dataset.dropTarget !== marker) card.element.dataset.dropTarget = marker;
+  }
+  function renderDrag() {
+    if (!drag?.moved) return;
+    const scale = effectiveSiteFontScale();
+    const left = Math.max(0, Math.min((drag.x + 12) / scale, innerWidth / scale - drag.ghost.offsetWidth - 4));
+    const top = Math.max(0, Math.min((drag.y + 12) / scale, innerHeight / scale - drag.ghost.offsetHeight - 4));
+    drag.ghost.style.left = `${left}px`;
+    drag.ghost.style.top = `${top}px`;
+    const edge = 68;
+    const speed = drag.y < edge ? -Math.ceil((edge - drag.y) / 4) :
+      drag.y > innerHeight - edge ? Math.ceil((drag.y - innerHeight + edge) / 4) : 0;
+    if (speed) window.scrollBy(0, speed);
+    updateDropMarker();
+    drag.frame = requestAnimationFrame(renderDrag);
+  }
+  function finishOrderDrag(drop) {
+    if (!drag) return;
+    const current = drag;
+    drag = null;
+    cancelAnimationFrame(current.frame);
+    current.from.element.classList.remove('dragging');
+    current.target?.element.removeAttribute('data-drop-target');
+    current.ghost?.remove();
+    if (current.handle.hasPointerCapture(current.pointer)) current.handle.releasePointerCapture(current.pointer);
+    if (drop && current.target) void saveManualOrder(current.scope, current.from.id, current.target.id, current.after);
+  }
+  reorderBoard.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && drag) {
+      event.preventDefault();
+      finishOrderDrag(false);
+    } else if (event.target.matches('[data-drag-stack]') && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) {
+      event.preventDefault();
+      moveOrderItem(orderCard(event.target)?.id, ['ArrowLeft','ArrowUp'].includes(event.key) ? -1 : 1);
+    }
+  });
+  reorderBoard.addEventListener('pointerdown', event => {
+    const handle = event.target.closest('[data-drag-stack]');
+    const from = handle && orderCard(handle);
+    if (event.button !== 0 || drag || !from) return;
+    handle.setPointerCapture(event.pointerId);
+    drag = { pointer: event.pointerId, handle, from, scope: reorderScope(), x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY };
+  });
+  reorderBoard.addEventListener('pointermove', event => {
+    if (drag?.pointer !== event.pointerId) return;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (drag.moved || Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 5) return;
+    drag.moved = true;
+    drag.from.element.classList.add('dragging');
+    drag.ghost = document.createElement('div');
+    drag.ghost.className = 'desk-order-ghost';
+    drag.ghost.setAttribute('aria-hidden', 'true');
+    drag.ghost.textContent = drag.from.element.querySelector('.desk-card-title, .desk-stack-top strong').textContent;
+    document.body.append(drag.ghost);
+    renderDrag();
+  });
+  reorderBoard.addEventListener('pointerup', event => {
+    if (drag?.pointer !== event.pointerId) return;
+    if (drag.moved) {
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      updateDropMarker();
+    }
+    finishOrderDrag(true);
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    reorderBoard.addEventListener(type, event => {
+      if (drag?.pointer === event.pointerId) finishOrderDrag(false);
+    });
+  }
+  window.addEventListener('blur', () => finishOrderDrag(false));
+  document.addEventListener('click', event => {
+    const filters = $('#deskFilters');
+    if (filters.open && !filters.contains(event.target)) filters.open = false;
+    for (const menu of document.querySelectorAll('.raven-action-menu[open]')) {
+      if (!menu.contains(event.target) || event.target.closest('button')) menu.open = false;
+    }
+    for (const menu of document.querySelectorAll('.desk-resource-menu[open]')) {
+      if (!menu.contains(event.target) || event.target.closest('button')) menu.open = false;
+    }
+  });
+  $('#resourcesView').onkeydown = event => {
+    if (event.key !== 'Escape') return;
+    const filters = event.target.closest(':is(.desk-filters, .raven-action-menu)[open]');
+    if (filters) {
+      filters.open = false;
+      filters.querySelector('summary').focus();
+      event.preventDefault();
+      return;
+    }
+    const menu = event.target.closest('.desk-resource-menu[open]');
+    if (menu) {
+      menu.open = false;
+      menu.querySelector('summary').focus();
+      event.preventDefault();
+    }
+  };
+
+  const spotlightInput = $('#resourceSearch');
+  let spotlightResults = [], spotlightActive = -1;
+  let spotlightOpen = false;
+  function renderSpotlight() {
+    const query = spotlightInput.value.trim();
+    const list = $('#spotlightResults');
+    list.hidden = !query || !spotlightOpen;
+    spotlightInput.setAttribute('aria-expanded', String(!list.hidden));
+    if (list.hidden) {
+      spotlightResults = [];
+      spotlightActive = -1;
+      list.replaceChildren();
+      $('#spotlightStatus').textContent = '';
+      return;
+    }
+    const filters = { ...resourceFilterState(), query: '' };
+    const scope = deskStackKey;
+    const members = scope && !detailResourceId && scope !== 'all'
+      ? new Set(collectionStacks(resourceGrouping.value, state.resources, state.resourceDecks, state.resourceTags, { language: languageLabel }).find(stack => stack.key === scope)?.items.map(item => item.id) || [])
+      : null;
+    const eligible = state.resources.filter(item => (!members || members.has(item.id)) && resourceMatches(item, filters));
+    const narrowing = eligible.length !== state.resources.length;
+    const decks = members ? [] : narrowing ? state.resourceDecks.filter(deck => eligible.some(item => item.deck_ids?.includes(deck.id))) : state.resourceDecks;
+    const index = collectionSearchIndex(eligible, decks, {
+      language: languageLabel,
+      tags: item => (item.tag_ids || []).map(id => resourceTag(id).name),
+      decks: item => (item.deck_ids || []).map(id => resourceDeck(id).name),
+    });
+    spotlightResults = searchCollection(index, query);
+    spotlightActive = spotlightResults.length ? 0 : -1;
+    let group = '';
+    list.innerHTML = spotlightResults.map((entry, index) => {
+      const heading = group !== entry.kind ? `<h3>${entry.kind}</h3>` : '';
+      group = entry.kind;
+      const description = entry.detail || entry.context || '';
+      const lower = description.toLowerCase();
+      const matchAt = entry.matches.map(token => lower.indexOf(token)).filter(index => index >= 0);
+      const offset = Math.max(0, (matchAt.length ? Math.min(...matchAt) : 0) - 35);
+      const excerpt = (offset ? '…' : '') + description.slice(offset, offset + 160);
+      return `${heading}<button class="spotlight-result" type="button" data-spotlight-result="${index}" data-user-content>` +
+        `<strong>${highlightCollectionText(entry.title, entry.matches, esc)}</strong>${description ? `<span>${highlightCollectionText(excerpt, entry.matches, esc)}</span>` : ''}</button>`;
+    }).join('') || `<p>No matching results.</p>`;
+    $('#spotlightStatus').textContent = `${spotlightResults.length} results`;
+    updateSpotlightActive();
+  }
+
+  function updateSpotlightActive(focus = false) {
+    $('#spotlightResults').querySelectorAll('[data-spotlight-result]').forEach((button, index) => {
+      button.toggleAttribute('data-highlighted', index === spotlightActive);
+      if (index === spotlightActive && focus) button.focus();
+    });
+  }
+
+  async function chooseSpotlightResult(index) {
+    const entry = spotlightResults[index];
+    if (!entry) return;
+    if (!await confirmDiscardMurmur()) return;
+    resetMurmurForm();
+    spotlightOpen = false;
+    spotlightInput.value = '';
+    renderSpotlight();
+    if (entry.kind === 'Decks') {
+      resourceGrouping.value = 'decks';
+      openCollectionStack('deck:' + entry.id);
+      return;
+    }
+    const item = state.resources.find(resource => resource.id === entry.id);
+    if (item) {
+      if (!deskStackKey || !collectionStacks(resourceGrouping.value, [item], state.resourceDecks, state.resourceTags, { language: languageLabel })
+        .some(stack => stack.key === deskStackKey && stack.items.length)) {
+        const deck = state.resourceDecks.find(entry => item.deck_ids?.includes(entry.id));
+        resourceGrouping.value = 'decks';
+        deskStackKey = deck ? 'deck:' + deck.id : 'unsorted';
+      }
+      await openResourceDetail(item, entry.murmur);
+    }
+  }
+
+  spotlightInput.setAttribute('aria-controls', 'spotlightResults');
+  spotlightInput.onfocus = () => { spotlightOpen = true; renderSpotlight(); };
+  spotlightInput.oninput = () => { spotlightOpen = true; updateResourceFilters(); };
+  const deskSearch = spotlightInput.closest('.desk-search');
+  deskSearch.addEventListener('focusout', event => {
+    if (deskSearch.contains(event.relatedTarget) || !event.relatedTarget) return;
+    spotlightOpen = false;
+    renderSpotlight();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!spotlightOpen || deskSearch.contains(event.target)) return;
+    spotlightOpen = false;
+    renderSpotlight();
+  });
+  $('#spotlightResults').onclick = event => {
+    const button = event.target.closest('[data-spotlight-result]');
+    if (button) void chooseSpotlightResult(Number(button.dataset.spotlightResult));
+  };
+  deskSearch.onkeydown = event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      spotlightInput.focus();
+      spotlightOpen = false;
+      renderSpotlight();
+      return;
+    }
+    if ($('#spotlightResults').hidden) return;
+    if (!spotlightResults.length) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const focused = event.target.closest('[data-spotlight-result]');
+      const current = focused ? Number(focused.dataset.spotlightResult) : event.key === 'ArrowDown' ? -1 : 0;
+      spotlightActive = (current + spotlightResults.length + (event.key === 'ArrowDown' ? 1 : -1)) % spotlightResults.length;
+      updateSpotlightActive(true);
+    }
+    if (event.key === 'Enter' && event.target === spotlightInput) {
+      event.preventDefault();
+      void chooseSpotlightResult(spotlightActive);
+    }
+  };
+  document.addEventListener('keydown', async event => {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'k' || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    if (document.body.dataset.activeView !== 'resources') await activateView('resources');
+    spotlightInput.focus();
+    spotlightOpen = true;
+    renderSpotlight();
+  });
+
+  const batchLabels = {
+    move_decks: ['Move to deck', 'Destination deck', 'Move'],
+    add_decks: ['Add to decks', 'Deck', 'Add to deck'],
+    remove_decks: ['Remove from decks', 'Deck', 'Remove from deck'],
+    add_tags: ['Add tag', 'Tag', 'Add tag'],
+    remove_tags: ['Remove tag', 'Tag', 'Remove tag'],
+    status: ['Change status', 'Status', 'Change status'],
+    type: ['Change type', 'Type', 'Change type'],
+  };
+  const resourceBatchDialog = $('#resourceBatchDialog');
+  let activeBatchAction = '';
+  function openResourceBatch(action) {
+    if (interactionMode !== 'select' || resourceBatchBusy || !selectedResourceIds.size || !batchLabels[action]) return;
+    activeBatchAction = action;
+    const [title, label, button] = batchLabels[action];
+    $('#resourceBatchTitle').textContent = title;
+    $('#resourceBatchCount').textContent = `${selectedResourceIds.size} selected`;
+    $('#resourceBatchLabel').textContent = label;
+    $('#applyResourceBatchAction').textContent = button;
+    const options = action === 'status' ? Object.entries(resourceStatusNames) :
+      action === 'type' ? state.resourceTypes.map(item => [item.id, resourceConfigLabel('type', item)]) :
+      (action.includes('tags') ? state.resourceTags : state.resourceDecks).map(item => [item.id, item.name]);
+    const allowed = options.filter(([id]) => action !== 'move_decks' || 'deck:' + id !== deskStackKey);
+    $('#resourceBatchValue').replaceChildren(new Option(allowed.length ? 'Choose ' + label.toLowerCase() : 'No options available', ''),
+      ...allowed.map(([id, name]) => new Option(name, id)));
+    $('#applyResourceBatchAction').disabled = true;
+    resourceBatchDialog.showModal();
+  }
+  $('#resourceSelectionBar').addEventListener('click', event => {
+    const button = event.target.closest('[data-bulk-action]');
+    if (!button) return;
+    button.closest('details').open = false;
+    openResourceBatch(button.dataset.bulkAction);
+  });
+  $('#cancelResourceBatch').onclick = () => resourceBatchDialog.close();
+  $('#resourceBatchValue').onchange = event => {
+    $('#applyResourceBatchAction').disabled = !event.target.value;
+  };
+  $('#resourceBatchForm').onsubmit = async event => {
+    event.preventDefault();
+    const value = $('#resourceBatchValue').value;
+    if (!value || resourceBatchBusy) return;
+    resourceBatchDialog.close();
+    await runResourceBatch(activeBatchAction, value);
+    $('#resourceSelectAll').focus({ preventScroll: true });
+  };
 
   async function runResourceBatch(action, value = '') {
     const targets = visibleResources.filter(item => selectedResourceIds.has(item.id));
     if (!targets.length || resourceBatchBusy) return false;
-    const validActions = new Set(['status', 'type', 'add_tags', 'remove_tags', 'add_decks', 'remove_decks', 'delete']);
+    const validActions = new Set(['status', 'type', 'add_tags', 'remove_tags', 'add_decks', 'remove_decks', 'move_decks', 'delete']);
+    const sourceDeck = deskStackKey.startsWith('deck:') ? deskStackKey.slice(5) : '';
     const validValue = action === 'delete' ||
       action === 'status' && Object.hasOwn(resourceStatusNames, value) ||
       action === 'type' && state.resourceTypes.some(item => item.id === value) ||
@@ -4545,7 +5867,6 @@ if (!FEATURES.conversation) {
       action.includes('decks') && state.resourceDecks.some(item => item.id === value);
     if (!validActions.has(action) || !validValue) {
       notify('批量操作目标已失效，请重新选择。', 'error');
-      renderResourceBatchValue();
       return false;
     }
     const completedAt = action === 'status' && value === 'completed' ? new Date().toISOString() : '';
@@ -4557,7 +5878,9 @@ if (!FEATURES.conversation) {
       else {
         const field = action.includes('tags') ? 'tag_ids' : 'deck_ids';
         const current = [...new Set(item[field] || [])];
-        patch = { [field]: action.startsWith('add_') ? [...new Set([...current, value])] : current.filter(id => id !== value) };
+        const next = action === 'move_decks' ? [...new Set([...current.filter(id => id !== sourceDeck), value])]
+          : action.startsWith('add_') ? [...new Set([...current, value])] : current.filter(id => id !== value);
+        patch = { [field]: next };
       }
       return { entity: 'resource', id: item.id, kind: 'patch', patch };
     });
@@ -4573,7 +5896,7 @@ if (!FEATURES.conversation) {
     renderResources();
     try {
       const instance = resourceEngine();
-      const saved = collectionsEngine
+      const saved = collectionsEngine && action !== 'move_decks'
         ? await commitSync(engineInstance => engineInstance.command(command, optimistic), instance)
         : await commitSync(engineInstance => engineInstance.batch(optimistic.map(change => ({
           action: change.kind === 'delete' ? 'remove' : 'put',
@@ -4589,10 +5912,9 @@ if (!FEATURES.conversation) {
     }
   }
 
-  $('#applyResourceBatchAction').onclick = () => runResourceBatch($('#resourceBatchAction').value, $('#resourceBatchValue').value);
   $('#deleteSelectedResources').onclick = async () => {
     const doomed = visibleResources.filter(item => selectedResourceIds.has(item.id));
-    if (!doomed.length || !await confirmAction(`确定删除所选的 ${doomed.length} 项资源吗？`, { title: '删除资源', confirmLabel: '删除所选' })) return;
+    if (!doomed.length || !await confirmAction(`Delete the ${doomed.length} selected resources?`, { title: '删除资源', confirmLabel: '删除所选' })) return;
     snapshotBackup('before-delete-resources');
     if (doomed.some(item => !editableSyncRecord('resource', item.id, item))) return;
     if (await runResourceBatch('delete')) {
@@ -4601,64 +5923,90 @@ if (!FEATURES.conversation) {
     }
   };
 
-  function resourceConfigRow(kind, item) {
-    const noun = { language: '语言', type: '类型', tag: '标签', deck: '收藏册' }[kind] || '配置';
-    const field = { language: 'language_id', type: 'type', tag: 'tag_ids', deck: 'deck_ids' }[kind];
-    const count = state.resources.filter(resource => Array.isArray(resource[field]) ? resource[field].includes(item.id) : resource[field] === item.id).length;
-    const hasEmoji = ['type', 'tag', 'deck'].includes(kind);
-    const editing = editingResourceConfigKeys.has(`${kind}:${item.id}`);
-    const label = `${noun}“${item.name}”`;
-    const button = (verb, text, className = 'btn') =>
-      `<button class="${className}" data-config-action="${verb}" type="button" aria-label="${text}${esc(label)}">${text}</button>`;
-    const actions = button('view', '查看') +
-      (editing ? button('save', '保存', 'btn primary') + button('cancel', '取消') : button('edit', '编辑')) +
-      (kind === 'tag' || kind === 'type' ? button('merge', '合并') : '') +
-      button('remove', '移除', 'btn danger');
-    const emoji = hasEmoji
-      ? editing
-        ? `<input class="resource-type-emoji" value="${esc(item.emoji || '')}" maxlength="16" aria-label="编辑${noun}图标" placeholder="📌">`
-        : `<span class="resource-config-value resource-config-emoji" aria-hidden="true">${esc(item.emoji || '·')}</span>`
-      : '';
-    const name = editing
-      ? `<input class="resource-config-name" value="${esc(item.name)}" maxlength="80" aria-label="编辑${noun}名称">`
-      : `<span class="resource-config-value resource-config-name" data-resource-user-content>${esc(item.name)}</span>`;
-    const description = kind === 'deck'
-      ? editing
-        ? `<input class="resource-config-description" value="${esc(item.description || '')}" maxlength="500" aria-label="编辑收藏册说明" placeholder="说明（可选）">`
-        : `<span class="resource-config-value resource-config-description" data-resource-user-content>${esc(item.description || '')}</span>`
-      : '';
-    return `<div class="resource-config-row${editing ? ' editing' : ''}" data-config-kind="${kind}" data-config-key="${esc(item.id)}">${emoji}${name}${description}<span class="resource-config-count">${count} 项</span><div class="resource-config-actions">${actions}</div></div>`;
+  const taxonomyTabs = [...document.querySelectorAll('[data-resource-settings-tab]')];
+  const taxonomyKinds = {
+    type: { key: 'types', field: 'type', plural: 'resource types', items: () => state.resourceTypes, icon: '📌' },
+    tag: { key: 'tags', field: 'tag_ids', plural: 'tags', items: () => state.resourceTags, icon: '🏷️' },
+    language: { key: 'languages', field: 'language_id', plural: 'languages', items: () => state.resourceLanguages, icon: '🌐' },
+  };
+  let activeTaxonomyTab = 'type';
+  const taxonomyFilters = new Map();
+  const taxonomyList = $('#taxonomyList');
+  const taxonomySearch = $('#taxonomySearch'), taxonomySort = $('#taxonomySort');
+
+  function selectTaxonomyTab(kind) {
+    if (kind !== activeTaxonomyTab) {
+      taxonomyFilters.set(activeTaxonomyTab, { query: taxonomySearch.value, sort: taxonomySort.value });
+      const filters = taxonomyFilters.get(kind);
+      taxonomySearch.value = filters?.query || '';
+      taxonomySort.value = filters?.sort || 'name';
+    }
+    activeTaxonomyTab = kind;
+    for (const tab of taxonomyTabs) {
+      const active = tab.dataset.resourceSettingsTab === kind;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      if (active) $('#resourceSettingsPanel').setAttribute('aria-labelledby', tab.id);
+    }
+    renderResourceSettings();
+  }
+
+  function resourcesInTaxonomy(kind, id) {
+    const field = taxonomyKinds[kind].field;
+    return state.resources.filter(resource => Array.isArray(resource[field]) ? resource[field].includes(id) : resource[field] === id);
+  }
+
+  function taxonomyRow(kind, item, count, menuOpen) {
+    const name = esc(resourceConfigLabel(kind, item));
+    return `<li class="taxonomy-row" data-config-kind="${kind}" data-config-key="${esc(item.id)}">
+      <button class="taxonomy-name" type="button" data-config-action="view" title="View resources in ${name}"><span class="taxonomy-icon" aria-hidden="true">${esc(item.emoji || taxonomyKinds[kind].icon)}</span><span data-resource-user-content>${name}</span></button>
+      <span class="taxonomy-count">${count}</span>
+      <details class="taxonomy-menu"${menuOpen ? ' open' : ''}>
+        <summary class="doc-button doc-ghost doc-icon-button" aria-label="Actions for ${name}" title="Category actions">${toolbarIcon('ellipsis')}</summary>
+        <div class="archive-menu-actions">
+          <button class="doc-button doc-ghost" type="button" data-config-action="edit">Edit</button>
+          ${kind !== 'language' ? '<button class="doc-button doc-ghost" type="button" data-config-action="merge">Merge</button>' : ''}
+          <button class="doc-button doc-destructive" type="button" data-config-action="remove">Remove</button>
+        </div>
+      </details>
+    </li>`;
   }
 
   function renderResourceSettings(force = false) {
     if (resourceSettingsBusy) return;
-    const focused = Boolean(document.activeElement?.closest?.('.resource-config-row'));
-    if (settingsDirtyRows.size || focused) {
-      // 即使 force 也不覆盖脏行；只追加新配置，避免其他未保存项挡住新增项。
-      for (const [kind, items, selector] of [['language', state.resourceLanguages, '#resourceLanguageSettings'], ['type', state.resourceTypes, '#resourceTypeSettings'], ['tag', state.resourceTags, '#resourceTagSettings']]) {
-        const list = $(selector);
-        for (const item of items) {
-          if ([...list.querySelectorAll('[data-config-key]')].some(row => row.dataset.configKey === item.id)) continue;
-          list.insertAdjacentHTML('beforeend', resourceConfigRow(kind, item));
-        }
-      }
-      if (settingsDirtyRows.size || !force) return;
+    for (const tab of taxonomyTabs) {
+      tab.querySelector('[data-taxonomy-total]').textContent = taxonomyKinds[tab.dataset.resourceSettingsTab].items().length;
     }
-    $('#resourceLanguageSettings').innerHTML = state.resourceLanguages.map(item => resourceConfigRow('language', item)).join('');
-    $('#resourceTypeSettings').innerHTML = state.resourceTypes.map(item => resourceConfigRow('type', item)).join('');
-    const query = $('#resourceTagSettingsSearch').value.trim().toLocaleLowerCase();
-    const sort = $('#resourceTagSettingsSort').value;
-    const tags = state.resourceTags.filter(item => !query || `${item.name} ${item.emoji || ''}`.toLocaleLowerCase().includes(query));
-    tags.sort((a, b) => {
-      const count = item => state.resources.filter(resource => (resource.tag_ids || []).includes(item.id)).length;
-      if (sort === 'count-desc') return count(b) - count(a) || a.name.localeCompare(b.name);
-      if (sort === 'count-asc') return count(a) - count(b) || a.name.localeCompare(b.name);
-      return a.name.localeCompare(b.name, state.displayLanguage === 'en' ? 'en' : 'zh-CN');
+    const kind = activeTaxonomyTab, category = taxonomyKinds[kind], items = category.items();
+    $('#newResourceConfig').textContent = `New ${kind}`;
+    taxonomySearch.placeholder = `Search ${category.plural}…`;
+    const query = taxonomySearch.value.trim().toLocaleLowerCase();
+    const sort = taxonomySort.value;
+    const rows = items.filter(item => !query || `${resourceConfigLabel(kind, item)} ${item.name} ${item.emoji || ''}`.toLocaleLowerCase().includes(query))
+      .map(item => ({ item, count: resourcesInTaxonomy(kind, item.id).length }));
+    rows.sort((a, b) => {
+      const byName = resourceConfigLabel(kind, a.item).localeCompare(resourceConfigLabel(kind, b.item), 'en');
+      if (sort === 'count-desc') return b.count - a.count || byName;
+      if (sort === 'count-asc') return a.count - b.count || byName;
+      return byName;
     });
-    $('#resourceTagSettings').innerHTML = tags.map(item => resourceConfigRow('tag', item)).join('') ||
-      '<p class="small">暂无结果</p>';
-    renderResourceDeckSettings();
+    const openId = taxonomyList.querySelector('.taxonomy-menu[open]')?.closest('.taxonomy-row').dataset.configKey;
+    const focused = taxonomyList.contains(document.activeElement) ? document.activeElement : null;
+    const focusedRow = focused?.closest('.taxonomy-row');
+    const html = rows.map(({ item, count }) => taxonomyRow(kind, item, count, item.id === openId)).join('');
+    $('#taxonomyToolbar').hidden = !items.length;
+    $('#taxonomyListHead').hidden = !rows.length;
+    $('#taxonomyEmpty').hidden = !!rows.length;
+    $('#taxonomyEmpty').textContent = items.length ? 'No matching categories.' : `No ${category.plural} yet.`;
+    taxonomyList.innerHTML = html;
+    if (focusedRow?.dataset.configKind === kind) {
+      const row = taxonomyList.querySelector(`[data-config-key="${CSS.escape(focusedRow.dataset.configKey)}"]`);
+      const control = focused.dataset.configAction ? row?.querySelector(`[data-config-action="${focused.dataset.configAction}"]`) : row?.querySelector('summary');
+      (control || $('#newResourceConfig')).focus({ preventScroll: true });
+    }
+    if (!deckDialogIsDirty() && (force || !document.activeElement?.closest('#resourceDeckSettings'))) renderResourceDeckSettings();
   }
+
   const resourceSettingsData = () => structuredClone({
     schema_version: 4,
     languages: state.resourceLanguages,
@@ -4699,35 +6047,65 @@ if (!FEATURES.conversation) {
     const row = event.target.closest('[data-config-kind],form');
     if (row) settingsDirtyRows.add(row);
   };
-  $('#resourceSettingsView').addEventListener('input', markSettingsDirty);
-  $('#resourceSettingsView').addEventListener('change', markSettingsDirty);
   $('#resourceDeckDialog').addEventListener('input', markSettingsDirty);
   $('#resourceDeckDialog').addEventListener('change', markSettingsDirty);
-  for (const [formId, inputId, key] of [
-    ['addResourceLanguageForm', 'newResourceLanguage', 'languages'],
-    ['addResourceTypeForm', 'newResourceType', 'types'],
-    ['addResourceTagForm', 'newResourceTag', 'tags'],
-  ]) {
-    $('#' + formId).onsubmit = async event => {
-      event.preventDefault();
-      const input = $('#' + inputId), settings = resourceSettingsData();
-      const item = { id: crypto.randomUUID(), name: input.value.trim() };
-      if (key === 'types' || key === 'tags') item.emoji = firstGrapheme($(key === 'types' ? '#newResourceTypeEmoji' : '#newResourceTagEmoji')?.value || '');
-      settings[key].push(item);
-      if (!await persistResourceSettings(settings)) return;
-      input.value = '';
-      if (key === 'types') $('#newResourceTypeEmoji').value = '';
-      if (key === 'tags') $('#newResourceTagEmoji').value = '';
-      settingsDirtyRows.delete($('#' + formId));
-      renderResourceSettings(true);
-      notify('资源设置已保存本机；云端进度请查看同步状态。');
-    };
+  const resourceConfigDialog = $('#resourceConfigDialog'), resourceConfigForm = $('#resourceConfigForm');
+  let resourceConfigDraft = null;
+  const configEmoji = createEmojiPicker($('#resourceConfigIconField'), 'category', () => settingsDirtyRows.add(resourceConfigForm));
+  function openResourceConfig(kind, item = null, suggestedName = '') {
+    const name = item ? resourceConfigLabel(kind, item) : suggestedName;
+    resourceConfigDraft = { kind, id: item?.id, name, icon: item?.emoji || '' };
+    resourceConfigForm.reset();
+    $('#resourceConfigTitle').textContent = `${item ? 'Edit' : 'New'} ${kind}`;
+    $('#resourceConfigName').value = name;
+    $('#resourceConfigName').maxLength = item ? 80 : 40;
+    $('#resourceConfigIconField').hidden = kind === 'language';
+    configEmoji.set(resourceConfigDraft.icon, taxonomyKinds[kind].icon);
+    $('#saveResourceConfig').textContent = item ? 'Save changes' : 'Create';
+    if (suggestedName) settingsDirtyRows.add(resourceConfigForm);
+    resourceConfigDialog.showModal();
   }
+  resourceConfigForm.addEventListener('input', markSettingsDirty);
+  resourceConfigDialog.addEventListener('close', () => {
+    settingsDirtyRows.delete(resourceConfigForm);
+    resourceConfigDraft = null;
+  });
+  resourceConfigDialog.addEventListener('cancel', event => { if (resourceSettingsBusy) event.preventDefault(); });
+  $('#cancelResourceConfig').onclick = () => { if (!resourceSettingsBusy) resourceConfigDialog.close(); };
+  resourceConfigForm.onsubmit = async event => {
+    event.preventDefault();
+    if (!resourceConfigDraft || resourceSettingsBusy) return;
+    const { kind, id, name: originalName, icon: originalIcon } = resourceConfigDraft;
+    const settings = resourceSettingsData(), key = taxonomyKinds[kind].key;
+    const item = id ? settings[key].find(entry => entry.id === id) : { id: crypto.randomUUID() };
+    if (!item) return notify('This category was removed. Your input is still here.', 'error');
+    const name = $('#resourceConfigName').value.trim();
+    const icon = configEmoji.value;
+    if (!id || name !== originalName) item.name = name;
+    if (kind !== 'language' && (!id || icon !== originalIcon)) item.emoji = icon;
+    if (!id) settings[key].push(item);
+    const button = $('#saveResourceConfig');
+    button.disabled = true;
+    try {
+      if (!await persistResourceSettings(settings)) return;
+      resourceConfigDialog.close();
+      renderResourceSettings(true);
+      notify('Category saved locally.');
+    } finally {
+      button.disabled = false;
+    }
+  };
 
   function renderResourceDeckSettings() {
     if (!$('#resourceDeckSettings')) return;
-    $('#resourceDeckSettings').innerHTML = state.resourceDecks.map(item => resourceConfigRow('deck', item)).join('') ||
-      '<p class="small">暂无收藏册</p>';
+    $('#resourceDeckSettings').innerHTML = state.resourceDecks.map(item => {
+      const count = state.resources.filter(resource => resource.deck_ids?.includes(item.id)).length;
+      return `<div class="deck-manager-row" data-config-kind="deck" data-config-key="${esc(item.id)}">
+        <span aria-hidden="true">${esc(item.emoji || '📚')}</span><strong data-user-content>${esc(item.name)}</strong><span aria-label="${count} resources">${count}</span>
+        <details class="taxonomy-menu"><summary class="doc-button doc-ghost" aria-label="Actions for ${esc(item.name)}">${toolbarIcon('ellipsis')}</summary>
+          <div class="archive-menu-actions">${['View', 'Edit', 'Remove'].map(label => `<button class="doc-button ${label === 'Remove' ? 'doc-destructive' : 'doc-ghost'}" type="button" data-config-action="${label.toLowerCase()}">${label}</button>`).join('')}</div>
+        </details></div>`;
+    }).join('') || '<p class="small">No decks yet.</p>';
   }
 
   async function runTaxonomyCommand(command, nextSettings, resourceChanges) {
@@ -4742,33 +6120,93 @@ if (!FEATURES.conversation) {
     ]), resourceEngine());
   }
 
+  const taxonomyMergeDialog = $('#taxonomyMergeDialog');
+  const taxonomyMergeTarget = $('#taxonomyMergeTarget');
+  let completeTaxonomyMerge;
+  function confirmTaxonomyTarget(kind, source, options, affected, reassign) {
+    if (!options.length) {
+      notify(`Create another ${kind} before moving these resources.`, 'error');
+      return Promise.resolve(null);
+    }
+    const title = reassign ? 'Reassign and remove type' : `Merge ${kind}`;
+    $('#taxonomyMergeTitle').textContent = title;
+    $('#taxonomyMergeSource').textContent = resourceConfigLabel(kind, source);
+    taxonomyMergeTarget.replaceChildren(new Option(`Choose a ${kind}`, ''), ...options.map(item => new Option(resourceConfigLabel(kind, item), item.id)));
+    $('#taxonomyMergeImpact').textContent = affected.length
+      ? `${affected.length} ${affected.length === 1 ? 'resource will' : 'resources will'} move to the selected ${kind}. The source ${kind} will be removed.`
+      : `No resources will move. The source ${kind} will be removed.`;
+    const resources = document.createDocumentFragment();
+    for (const resource of affected) {
+      const entry = document.createElement('li');
+      entry.dataset.resourceUserContent = '';
+      entry.textContent = resource.name || 'Untitled resource';
+      resources.append(entry);
+    }
+    $('#taxonomyMergeResources').replaceChildren(resources);
+    $('#taxonomyMergeResources').hidden = !affected.length;
+    $('#confirmTaxonomyMerge').textContent = reassign ? 'Reassign and remove' : 'Merge';
+    return new Promise(resolve => {
+      completeTaxonomyMerge = resolve;
+      taxonomyMergeDialog.returnValue = '';
+      taxonomyMergeDialog.showModal();
+    });
+  }
+  taxonomyMergeDialog.onclose = () => {
+    completeTaxonomyMerge?.(taxonomyMergeDialog.returnValue || null);
+    completeTaxonomyMerge = null;
+  };
+  $('#cancelTaxonomyMerge').onclick = () => taxonomyMergeDialog.close();
+  $('#taxonomyMergeForm').onsubmit = event => {
+    event.preventDefault();
+    if (taxonomyMergeTarget.value) taxonomyMergeDialog.close(taxonomyMergeTarget.value);
+  };
+
+  async function moveTaxonomyResources(kind, source, reassign = false) {
+    const { key } = taxonomyKinds[kind];
+    const options = taxonomyKinds[kind].items().filter(item => item.id !== source.id);
+    const affected = resourcesInTaxonomy(kind, source.id);
+    const target = await confirmTaxonomyTarget(kind, source, options, affected, reassign);
+    if (!target) return false;
+    const latest = resourceSettingsData()[key];
+    const current = resourcesInTaxonomy(kind, source.id);
+    const originalIds = new Set(affected.map(resource => resource.id));
+    if (!latest.some(item => item.id === target) || !latest.some(item => item.id === source.id) ||
+        current.length !== affected.length || current.some(resource => !originalIds.has(resource.id))) {
+      notify('The categories or affected resources changed. Review them and try again.', 'error');
+      return false;
+    }
+    return runTaxonomyCommand(
+      { command: kind === 'tag' ? 'merge_tag' : 'delete_type', source_id: source.id, target_id: target },
+      { [key]: latest.filter(item => item.id !== source.id) },
+      current.map(item => ({
+        item,
+        patch: kind === 'tag' ? { tag_ids: [...new Set(item.tag_ids.map(id => id === source.id ? target : id))] } : { type: target },
+      })),
+    );
+  }
+
   async function handleResourceConfigAction(action, row) {
     if (!action || resourceSettingsBusy) return;
     const kind = row.dataset.configKind, id = row.dataset.configKey;
     const key = { language: 'languages', type: 'types', tag: 'tags', deck: 'decks' }[kind];
     const settings = resourceSettingsData(), item = settings[key]?.find(entry => entry.id === id);
-    if (!item) return notify('此配置已被远端移除，输入保留；请先处理同步状态。', 'error');
+    if (!item) return notify('This setting was removed from the cloud. Your input is still here. Check the Sync panel.', 'error');
     const verb = action.dataset.configAction;
     if (verb === 'edit') {
-      editingResourceConfigKeys.add(`${kind}:${id}`);
-      renderResourceSettings(true);
-      const target = document.querySelector(`[data-config-kind="${kind}"][data-config-key="${CSS.escape(id)}"] .resource-config-name`);
-      target?.focus();
-      target?.select();
-      return;
-    }
-    if (verb === 'cancel') {
-      editingResourceConfigKeys.delete(`${kind}:${id}`);
-      settingsDirtyRows.delete(row);
-      renderResourceSettings(true);
-      setTimeout(() => {
-        document.querySelector(`[data-config-kind="${kind}"][data-config-key="${CSS.escape(id)}"] [data-config-action="edit"]`)?.focus();
-      });
+      if (kind === 'deck') openDeckForm(item);
+      else openResourceConfig(kind, item);
       return;
     }
     if (verb === 'view') {
+      deskStackKey = 'all';
+      detailResourceId = '';
       if (kind === 'tag') resourceFilterTagIds.add(id);
-      else if (kind === 'deck') activeResourceDeckId = id;
+      else if (kind === 'deck') {
+        resourceGrouping.value = 'decks';
+        deskStackKey = 'deck:' + id;
+        detailResourceId = '';
+        activeResourceDeckId = '';
+      }
       else if (kind === 'type') $('#resourceTypeFilter').value = id;
       else if (kind === 'language') $('#resourceLanguageFilter').value = id;
       $('#resourceDeckDialog').close();
@@ -4776,66 +6214,44 @@ if (!FEATURES.conversation) {
       renderResources();
       return;
     }
-    if (verb === 'save') {
-      item.name = row.querySelector('.resource-config-name').value.trim();
-      if (['type', 'tag', 'deck'].includes(kind)) item.emoji = firstGrapheme(row.querySelector('.resource-type-emoji')?.value || '');
-      if (kind === 'deck') item.description = row.querySelector('.resource-config-description')?.value.trim() || '';
-      if (!await persistResourceSettings(settings)) return;
-    } else if (verb === 'merge' && (kind === 'tag' || kind === 'type')) {
-      const noun = kind === 'tag' ? '标签' : '类型';
-      const targetName = prompt(`将“${item.name}”合并到哪个${noun}？请输入目标${noun}名称。`);
-      if (!targetName) return;
-      const target = settings[key].find(entry => entry.id !== id && normalizeSettingName(entry.name) === normalizeSettingName(targetName));
-      if (!target) return notify(`没有找到唯一的目标${noun}；请先确认名称。`, 'error');
-      const changes = state.resources.filter(resource =>
-        kind === 'tag' ? (resource.tag_ids || []).includes(id) : resource.type === id).map(resource => ({
-        item: resource,
-        patch: kind === 'tag'
-          ? { tag_ids: [...new Set(resource.tag_ids.map(tagId => tagId === id ? target.id : tagId))] }
-          : { type: target.id },
-      }));
-      if (!await confirmAction(`合并后，${changes.length} 项资源会改用“${target.name}”。`, { title: `合并${noun}`, confirmLabel: '合并' })) return;
-      if (!await runTaxonomyCommand(
-        { command: kind === 'tag' ? 'merge_tag' : 'delete_type', source_id: id, target_id: target.id },
-        { [key]: settings[key].filter(entry => entry.id !== id) },
-        changes,
-      )) return;
+    if (verb === 'merge' && (kind === 'tag' || kind === 'type')) {
+      if (!await moveTaxonomyResources(kind, item)) return;
     } else if (verb === 'remove') {
       if (kind === 'type') {
-        const affected = state.resources.filter(resource => resource.type === id);
-        if (affected.length) {
-          const targetName = prompt(`“${item.name}”仍被 ${affected.length} 项资源使用。请输入重新分配的目标类型名称。`);
-          if (!targetName) return;
-          const target = settings.types.find(entry => entry.id !== id && normalizeSettingName(entry.name) === normalizeSettingName(targetName));
-          if (!target) return notify('没有找到唯一的目标类型。', 'error');
-          if (!await confirmAction(`将 ${affected.length} 项资源改为“${target.name}”，并移除“${item.name}”？`, { title: '重新分配类型', confirmLabel: '重新分配并移除' })) return;
-          if (!await runTaxonomyCommand(
-            { command: 'delete_type', source_id: id, target_id: target.id },
-            { types: settings.types.filter(entry => entry.id !== id) },
-            affected.map(resource => ({ item: resource, patch: { type: target.id } })),
-          )) return;
+        if (resourcesInTaxonomy(kind, id).length) {
+          if (!await moveTaxonomyResources(kind, item, true)) return;
         } else {
-          settings.types = settings.types.filter(entry => entry.id !== id);
-          if (!await persistResourceSettings(settings)) return;
+          if (!await confirmAction(`Remove “${resourceConfigLabel(kind, item)}”?`, { title: 'Remove type', confirmLabel: 'Remove' })) return;
+          if (resourcesInTaxonomy(kind, id).length) return notify('This type is now in use. Review it before removing.', 'error');
+          const latest = resourceSettingsData();
+          latest.types = latest.types.filter(entry => entry.id !== id);
+          if (!await persistResourceSettings(latest)) return;
         }
       } else if (kind === 'tag' || kind === 'deck') {
         const field = kind === 'tag' ? 'tag_ids' : 'deck_ids';
         const affected = state.resources.filter(resource => (resource[field] || []).includes(id));
-        if (!await confirmAction(`移除“${item.name}”及其在 ${affected.length} 项资源上的关联？资源本身不会删除。`, { title: `移除${kind === 'tag' ? '标签' : '收藏册'}`, confirmLabel: '移除关联' })) return;
+        if (!await confirmAction(`Remove “${item.name}” and unlink it from ${affected.length} resources?`, { title: `Remove ${kind}`, confirmLabel: 'Remove' })) return;
+        const latest = resourceSettingsData()[key];
+        const current = state.resources.filter(resource => (resource[field] || []).includes(id));
+        const confirmedIds = new Set(affected.map(resource => resource.id));
+        if (!latest.some(entry => entry.id === id) || current.length !== affected.length || current.some(resource => !confirmedIds.has(resource.id))) {
+          return notify('The category or its resources changed. Review them and try again.', 'error');
+        }
         if (!await runTaxonomyCommand(
           { command: kind === 'tag' ? 'delete_tag' : 'delete_deck', source_id: id },
-          { [key]: settings[key].filter(entry => entry.id !== id) },
-          affected.map(resource => ({ item: resource, patch: { [field]: resource[field].filter(value => value !== id) } })),
+          { [key]: latest.filter(entry => entry.id !== id) },
+          current.map(resource => ({ item: resource, patch: { [field]: resource[field].filter(value => value !== id) } })),
         )) return;
       } else {
         const inUse = state.resources.some(resource => resource.language_id === id);
-        if (inUse) return notify('此语言仍被资源使用，请先修改这些资源。', 'error');
-        if (!await confirmAction(`移除“${item.name}”？其稳定 ID 不会被重用。`, { title: '移除语言', confirmLabel: '移除' })) return;
-        settings.languages = settings.languages.filter(entry => entry.id !== id);
-        if (!await persistResourceSettings(settings)) return;
+        if (inUse) return notify('This language is in use. Change the language of its resources before removing it.', 'error');
+        if (!await confirmAction(`Remove “${resourceConfigLabel(kind, item)}”? Its ID cannot be reused.`, { title: 'Remove language', confirmLabel: 'Remove' })) return;
+        if (resourcesInTaxonomy(kind, id).length) return notify('This language is now in use. Review it before removing.', 'error');
+        const latest = resourceSettingsData();
+        latest.languages = latest.languages.filter(entry => entry.id !== id);
+        if (!await persistResourceSettings(latest)) return;
       }
     }
-    editingResourceConfigKeys.delete(`${kind}:${id}`);
     settingsDirtyRows.delete(row);
     renderResourceSettings(true);
     setTimeout(() => {
@@ -4847,55 +6263,190 @@ if (!FEATURES.conversation) {
 
   $('#resourceSettingsView').onclick = async event => {
     const action = event.target.closest('[data-config-action]');
-    if (action) await handleResourceConfigAction(action, action.closest('[data-config-kind]'));
+    if (!action) return;
+    const menu = action.closest('.taxonomy-menu');
+    if (menu) {
+      menu.open = false;
+      menu.querySelector('summary').focus({ preventScroll: true });
+    }
+    await handleResourceConfigAction(action, action.closest('[data-config-kind]'));
   };
-  $('#resourceTagSettingsSearch').oninput = () => renderResourceSettings(true);
-  $('#resourceTagSettingsSort').onchange = () => renderResourceSettings(true);
-  const deckDialogIsDirty = () => [...settingsDirtyRows].some(item => item.closest?.('#resourceDeckDialog'));
-  const closeResourceDeckDialog = async () => {
-    if (deckDialogIsDirty() &&
-        !await confirmAction('关闭后将放弃尚未保存的收藏册输入。', { title: '放弃修改', confirmLabel: '放弃' })) return;
-    for (const item of [...settingsDirtyRows]) if (item.closest?.('#resourceDeckDialog')) settingsDirtyRows.delete(item);
-    editingResourceConfigKeys.forEach(key => { if (key.startsWith('deck:')) editingResourceConfigKeys.delete(key); });
-    $('#addResourceDeckForm').reset();
-    $('#resourceDeckDialog').close();
+  $('#resourceSettingsView').onkeydown = event => {
+    const menu = event.key === 'Escape' ? taxonomyList.querySelector('.taxonomy-menu[open]') : null;
+    if (!menu) return;
+    event.preventDefault();
+    menu.open = false;
+    menu.querySelector('summary').focus();
   };
+  document.addEventListener('click', event => {
+    taxonomyList.querySelectorAll('.taxonomy-menu[open]').forEach(menu => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  for (const tab of taxonomyTabs) tab.onclick = () => selectTaxonomyTab(tab.dataset.resourceSettingsTab);
+  bindPaperTabKeys($('#resourceSettingsTabs'));
+  $('#newResourceConfig').onclick = () => openResourceConfig(activeTaxonomyTab);
+  taxonomySearch.oninput = () => renderResourceSettings(true);
+  taxonomySort.onchange = () => renderResourceSettings(true);
+  const deckDialog = $('#resourceDeckDialog'), deckForm = $('#addResourceDeckForm');
+  const deckEmoji = createEmojiPicker($('#deckEmojiHost'), 'deck', () => {
+    settingsDirtyRows.add(deckForm);
+    deckForm.querySelector('paper-style-picker').preview();
+  });
+  let deckDraft = null;
+  const deckDialogIsDirty = () => settingsDirtyRows.has(deckForm);
+  function resetDeckForm() {
+    settingsDirtyRows.delete(deckForm);
+    deckDraft = null;
+    deckForm.hidden = true;
+    $('#resourceDeckSettings').hidden = false;
+    $('#newDeckInManager').hidden = false;
+    $('#resourceDeckDialogTitle').textContent = 'Decks';
+  }
+  async function discardDeckDraft() {
+    return !deckDialogIsDirty() || await confirmAction('Discard the unsaved deck changes?', { title: 'Discard changes', confirmLabel: 'Discard' });
+  }
+  async function closeResourceDeckDialog() {
+    if (!await discardDeckDraft()) return;
+    resetDeckForm();
+    deckDialog.close();
+  }
+  function openDeckForm(item = null) {
+    deckDraft = item ? structuredClone(item) : {};
+    $('#resourceDeckDialogTitle').textContent = item ? 'Edit deck' : 'New deck';
+    $('#newResourceDeck').value = item?.name || '';
+    $('#newResourceDeckDescription').value = item?.description || '';
+    deckForm.querySelector('[type="submit"]').textContent = item ? 'Save' : 'Create';
+    deckEmoji.set(item?.emoji || '', '📚');
+    const previous = deckForm.querySelector('paper-style-picker');
+    previous.outerHTML = `<paper-style-picker data-value="${esc(item?.paper_style || '')}"></paper-style-picker>`;
+    const picker = deckForm.querySelector('paper-style-picker');
+    let cover = item?.cover_color || '';
+    picker.querySelector('.paper-picker-fields').insertAdjacentHTML('afterbegin', `<label>Deck cover color<select id="newDeckCover">${deckCoverOptions(cover)}</select></label>`);
+    const coverField = $('#newDeckCover');
+    picker.addEventListener('appearanceopen', () => { coverField.value = cover; });
+    picker.addEventListener('appearanceclose', event => {
+      if (event.detail.accept) { cover = coverField.value; settingsDirtyRows.add(deckForm); }
+      coverField.value = cover;
+      picker.preview();
+    });
+    picker.querySelector('[data-reset]').addEventListener('click', () => { coverField.value = ''; picker.preview(); });
+    picker.renderCard = (style, mini) => {
+      const face = paperFace('stack', 'deck-preview:' + esc(item?.id || 'new'), { layers: 2, style });
+      const color = picker.hasAttribute('data-editing') ? coverField.value : cover;
+      const name = esc($('#newResourceDeck').value || 'Untitled deck');
+      return `<div class="deck-cover-preview" data-cover="${coverColors.includes(color) ? color : ''}">${face}${mini ? '' : `<span>${esc(deckEmoji.value || '📚')}</span> <strong data-user-content>${name}</strong><p data-user-content>${esc($('#newResourceDeckDescription').value)}</p>`}</div>`;
+    };
+    coverField.onchange = () => picker.preview();
+    deckForm.hidden = false;
+    $('#resourceDeckSettings').hidden = true;
+    $('#newDeckInManager').hidden = true;
+    picker.preview();
+    if (!deckDialog.open) deckDialog.showModal();
+    $('#newResourceDeck').focus();
+  }
   $('#manageResourceDecks').onclick = () => {
-    if (!deckDialogIsDirty()) renderResourceDeckSettings();
-    $('#resourceDeckDialog').showModal();
+    resetDeckForm();
+    renderResourceDeckSettings();
+    deckDialog.showModal();
+  };
+  $('#newDeskDeck').onclick = () => openDeckForm();
+  $('#newDeckInManager').onclick = () => openDeckForm();
+  $('#cancelDeckForm').onclick = async () => {
+    if (!await discardDeckDraft()) return;
+    resetDeckForm();
+    renderResourceDeckSettings();
+    $('#newDeckInManager').focus();
   };
   $('#closeResourceDecks').onclick = closeResourceDeckDialog;
-  $('#resourceDeckDialog').oncancel = event => { event.preventDefault(); void closeResourceDeckDialog(); };
-  $('#resourceDeckDialog').onclick = async event => {
-    if (event.target === $('#resourceDeckDialog')) return closeResourceDeckDialog();
-    const action = event.target.closest('[data-config-action]');
-    if (action) await handleResourceConfigAction(action, action.closest('[data-config-kind]'));
-  };
-  $('#addResourceDeckForm').onsubmit = async event => {
+  deckDialog.oncancel = event => {
     event.preventDefault();
+    if (!event.currentTarget.querySelector('paper-style-picker[data-editing]')?.close(false)) void closeResourceDeckDialog();
+  };
+  deckForm.addEventListener('input', event => {
+    if (event.target.matches('#newResourceDeck, #newResourceDeckDescription')) deckForm.querySelector('paper-style-picker').preview();
+  });
+  deckDialog.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    const menu = event.target.closest('.taxonomy-menu[open]');
+    if (!menu) return;
+    event.preventDefault();
+    menu.open = false;
+    menu.querySelector('summary').focus();
+  });
+  deckDialog.onclick = async event => {
+    if (event.target === deckDialog) return closeResourceDeckDialog();
+    const action = event.target.closest('[data-config-action]');
+    if (!action) return;
+    const menu = action.closest('details');
+    menu.open = false;
+    menu.querySelector('summary').focus({ preventScroll: true });
+    await handleResourceConfigAction(action, action.closest('[data-config-kind]'));
+  };
+  deckForm.onsubmit = async event => {
+    event.preventDefault();
+    if (!deckDraft || resourceSettingsBusy || deckForm.querySelector('paper-style-picker[data-editing]')) return;
     const settings = resourceSettingsData();
     const timestamp = new Date().toISOString();
-    settings.decks.push({
-      id: crypto.randomUUID(),
-      name: $('#newResourceDeck').value.trim(),
-      emoji: firstGrapheme($('#newResourceDeckEmoji').value),
+    const current = settings.decks.find(item => item.id === deckDraft.id);
+    if (deckDraft.id && !current) return notify('This deck no longer exists. Your changes are still here.', 'error');
+    const item = current || { id: crypto.randomUUID(), created_at: timestamp };
+    for (const [key, value] of Object.entries({
+      name: $('#newResourceDeck').value.trim(), emoji: deckEmoji.value,
       description: $('#newResourceDeckDescription').value.trim(),
-      created_at: timestamp,
-      updated_at: timestamp,
-    });
+      paper_style: deckForm.querySelector('paper-style-picker').value || null,
+      cover_color: $('#newDeckCover').value || null,
+    })) {
+      if (!current || value !== (deckDraft[key] ?? (key === 'description' || key === 'emoji' ? '' : null))) item[key] = value;
+    }
+    item.updated_at = timestamp;
+    if (!current) settings.decks.push(item);
     if (!await persistResourceSettings(settings)) return;
-    settingsDirtyRows.delete(event.currentTarget);
-    event.currentTarget.reset();
+    resetDeckForm();
     renderResourceDeckSettings();
+    $('#newDeckInManager').focus();
   };
 
   // ── 导航切换 ──────────────────────────────────────
   const validViews = new Set([...NOTEBOOK_VIEWS, 'resources', 'resource-settings']);
+  const settingsTabs = [...document.querySelectorAll('[data-settings-tab]')];
+  let activeSettingsTab = 'general';
+  function selectSettingsTab(name) {
+    activeSettingsTab = settingsTabs.some(tab => tab.dataset.settingsTab === name) ? name : 'general';
+    for (const tab of settingsTabs) {
+      const active = tab.dataset.settingsTab === activeSettingsTab;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+    }
+  }
+  for (const tab of settingsTabs) {
+    tab.onclick = () => {
+      if (activeSettingsTab === tab.dataset.settingsTab) return;
+      selectSettingsTab(tab.dataset.settingsTab);
+      syncRouteState('settings');
+    };
+  }
+  function bindPaperTabKeys(tabList) {
+    const tabs = [...tabList.querySelectorAll('[role="tab"]')];
+    tabList.onkeydown = event => {
+      const index = tabs.indexOf(event.target);
+      if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? tabs[0] : event.key === 'End'
+        ? tabs.at(-1) : tabs[(index + tabs.length + (event.key === 'ArrowLeft' ? -1 : 1)) % tabs.length];
+      next.focus();
+      next.click();
+    };
+  }
+  bindPaperTabKeys($('#settingsTabs'));
+
   function syncRouteState(view = document.body.dataset.activeView || 'editor', replace = false) {
     if (!validViews.has(view)) view = 'editor';
     const url = new URL(location.href);
     url.searchParams.set('view', view);
-    ['language','query','topic','type','status','tag','deck','collection','sort','chat'].forEach(key => url.searchParams.delete(key));
+    ['language','query','topic','type','status','tag','deck','collection','sort','chat','section','group','stack','resource','rating'].forEach(key => url.searchParams.delete(key));
+    if (view === 'settings' && activeSettingsTab !== 'general') url.searchParams.set('section', activeSettingsTab);
     if (view === 'cards') {
       const language = $('#reviewLanguageFilter').value;
       const query = $('#reviewSearch').value.trim();
@@ -4903,6 +6454,10 @@ if (!FEATURES.conversation) {
       if (query) url.searchParams.set('query', query);
     }
     if (view === 'resources') {
+      if (resourceGrouping.value !== 'decks') url.searchParams.set('group', resourceGrouping.value);
+      if (deskStackKey) url.searchParams.set('stack', deskStackKey);
+      if (detailResourceId) url.searchParams.set('resource', detailResourceId);
+      if (resourceRatingFilter.value !== 'all') url.searchParams.set('rating', resourceRatingFilter.value);
       const query = $('#resourceSearch').value.trim(), topic = $('#resourceTopicFilter').value, type = $('#resourceTypeFilter').value;
       const language = $('#resourceLanguageFilter').value, status = $('#resourceStatusFilter').value, sort = $('#resourceSort').value;
       if (query) url.searchParams.set('query', query);
@@ -4910,7 +6465,7 @@ if (!FEATURES.conversation) {
       if (type !== 'all') url.searchParams.set('type', type);
       if (language !== 'all') url.searchParams.set('language', language);
       if (status !== 'all') url.searchParams.set('status', status);
-      if (sort !== 'updated') url.searchParams.set('sort', sort);
+      if (sort !== 'manual') url.searchParams.set('sort', sort);
       for (const id of resourceFilterTagIds) url.searchParams.append('tag', id);
       for (const id of resourceFilterDeckIds) url.searchParams.append('deck', id);
       if (activeResourceDeckId) url.searchParams.set('collection', activeResourceDeckId);
@@ -4922,13 +6477,25 @@ if (!FEATURES.conversation) {
   function applyRouteControls() {
     const params = new URLSearchParams(location.search);
     const requestedView = params.get('view');
-    const view = requestedView ? (validViews.has(requestedView) ? requestedView : 'editor') : (validViews.has(state.lastNotebookView) ? state.lastNotebookView : 'editor');
+    const candidate = requestedView || state.lastNotebookView;
+    const view = validViews.has(candidate) ? candidate : notebookViewFallback(candidate);
+    if (view === 'settings') selectSettingsTab(params.get('section'));
     if (view === 'cards') {
       const language = params.get('language');
       if (['all','en','nl','ja'].includes(language)) $('#reviewLanguageFilter').value = language;
       $('#reviewSearch').value = params.get('query') || '';
     }
     if (view === 'resources') {
+      const grouping = params.get('group');
+      resourceGrouping.value = [...resourceGrouping.options].some(option => option.value === grouping) ? grouping : 'decks';
+      const stack = params.get('stack') || '';
+      if (stack !== deskStackKey) resetCollectionMode();
+      deskStackKey = stack;
+      const resource = params.get('resource') || '';
+      if (resource !== detailResourceId) resetMurmurForm();
+      detailResourceId = resource;
+      const rating = params.get('rating');
+      resourceRatingFilter.value = [...resourceRatingFilter.options].some(option => option.value === rating) ? rating : 'all';
       $('#resourceSearch').value = params.get('query') || '';
       const type = params.get('type');
       if ([...$('#resourceTypeFilter').options].some(option => option.value === type)) $('#resourceTypeFilter').value = type;
@@ -4939,7 +6506,7 @@ if (!FEATURES.conversation) {
       const topic = params.get('topic');
       if ([...$('#resourceTopicFilter').options].some(option => option.value === topic)) $('#resourceTopicFilter').value = topic;
       const sort = params.get('sort');
-      if ([...$('#resourceSort').options].some(option => option.value === sort)) $('#resourceSort').value = sort;
+      $('#resourceSort').value = [...$('#resourceSort').options].some(option => option.value === sort) ? sort : 'manual';
       resourceFilterTagIds.clear();
       resourceFilterDeckIds.clear();
       for (const id of params.getAll('tag')) if (id === '__none__' || state.resourceTags.some(item => item.id === id)) resourceFilterTagIds.add(id);
@@ -4954,8 +6521,95 @@ if (!FEATURES.conversation) {
     return view;
   }
 
+  const notebookOutline = $('#notebookOutline');
+  const notebookOutlineLinks = $('#notebookOutlineLinks');
+  const mobileOutline = $('#mobileDocumentOutline');
+  const mobileOutlineLinks = $('#mobileDocumentOutlineLinks');
+  const editorOutlineTrigger = $('#editorOutlineTrigger');
+  let outlineHeadings = [], outlineSignature = '', outlineFrame = 0, outlineScrollFrame = 0;
+  function openMobileOutline() {
+    if (outlineHeadings.length && !mobileOutline.open) mobileOutline.showModal();
+  }
+  editorOutlineTrigger.onclick = openMobileOutline;
+  $('#closeMobileOutline').onclick = () => mobileOutline.close();
+
+  function trackOutlineHeading() {
+    if (!outlineHeadings.length) return;
+    const margin = parseFloat(getComputedStyle(outlineHeadings[0].target).scrollMarginBlockStart) || 0;
+    const boundary = margin * effectiveSiteFontScale() + 22;
+    const active = outlineHeadings.reduce((index, entry, next) =>
+      entry.target.getBoundingClientRect().top <= boundary ? next : index, 0);
+    for (const nav of [notebookOutlineLinks, mobileOutlineLinks]) {
+      nav.querySelectorAll('button').forEach((button, index) => {
+        if (index === active) button.setAttribute('aria-current', 'location');
+        else button.removeAttribute('aria-current');
+      });
+    }
+  }
+
+  function refreshNotebookOutline() {
+    const view = document.body.dataset.activeView;
+    const reader = $('#archiveReader');
+    const reading = view === 'history' && !reader.hidden;
+    const editorVisible = view === 'editor' && !$('#workspace').hidden;
+    const transcript = reading ? reader.querySelector('.archive-transcript:not([hidden]), #archiveContextReading:not([hidden])') : null;
+    outlineHeadings = editorVisible ? editorAdapter.headings() :
+      transcript ? [...transcript.querySelectorAll('h1,h2,h3,h4,h5,h6')].map((target, key) => ({
+        key, level: Number(target.tagName[1]), label: target.textContent.trim(), target,
+      })).filter(entry => entry.label) : [];
+    const hasOutline = Boolean(outlineHeadings.length);
+    notebookOutline.hidden = !hasOutline;
+    $('#notebookRight').hidden = !editorVisible && !hasOutline;
+    editorOutlineTrigger.hidden = !editorVisible || !hasOutline;
+    const readerTrigger = $('#readerOutlineTrigger');
+    if (readerTrigger) readerTrigger.hidden = !reading || reader.dataset.reading !== 'true' || !hasOutline;
+    if (editorVisible && state.editorMode === 'read') $('#editorDocumentMore').hidden = !hasOutline;
+    if (!hasOutline && mobileOutline.open) mobileOutline.close();
+    const signature = JSON.stringify(outlineHeadings.map(({ key, level, label }) => [key, level, label]));
+    if (signature !== outlineSignature) {
+      outlineSignature = signature;
+      for (const nav of [notebookOutlineLinks, mobileOutlineLinks]) {
+        nav.replaceChildren(...outlineHeadings.map((entry, index) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'desk-outline-link';
+          button.dataset.headingLevel = String(entry.level);
+          button.dataset.userContent = '';
+          button.textContent = entry.label;
+          button.onclick = () => {
+            if (mobileOutline.open) mobileOutline.close();
+            scrollToSection(outlineHeadings[index]?.target);
+          };
+          return button;
+        }));
+      }
+    }
+    trackOutlineHeading();
+  }
+  function queueNotebookOutline() {
+    if (outlineFrame) return;
+    outlineFrame = requestAnimationFrame(() => {
+      outlineFrame = 0;
+      refreshNotebookOutline();
+    });
+  }
+  editorAdapter.instance.on('transaction', ({ transaction }) => {
+    if (transaction.docChanged) queueNotebookOutline();
+  });
+  window.addEventListener('scroll', () => {
+    if (outlineScrollFrame || !outlineHeadings.length) return;
+    outlineScrollFrame = requestAnimationFrame(() => {
+      outlineScrollFrame = 0;
+      trackOutlineHeading();
+    });
+  }, { capture: true, passive: true });
+  window.addEventListener('resize', () => {
+    trackOutlineHeading();
+  });
+
   async function activateView(view, navigationButton = null, { updateUrl = true, replaceUrl = false } = {}) {
       if (!validViews.has(view)) view = 'editor';
+      if (view !== 'resources') resetCollectionMode();
       const isResource = view === 'resources' || view === 'resource-settings';
       if (!isResource) state.lastNotebookView = view;
       document.querySelectorAll('.nav button').forEach(x => x.classList.toggle('active', !isResource && (navigationButton ? x === navigationButton : x.dataset.view === view)));
@@ -4964,8 +6618,10 @@ if (!FEATURES.conversation) {
         button.classList.toggle('active', selected);
         button.setAttribute('aria-pressed', String(selected));
       });
-      $('#productMark').textContent = isResource ? '🗂️' : '📓';
       document.body.dataset.activeView = view;
+      setSaveModeUI();
+      $('#notebookRight').hidden = isResource || (!FEATURES.dailyReview && view !== 'editor' && !(view === 'history' && !$('#archiveReader').hidden));
+      queueNotebookOutline();
       setInterfaceLanguageTheme(view === 'editor' ? state.currentLanguage : view === 'conversation' ? state.chatLanguage : view === 'cards' ? ($('#reviewLanguageFilter').value === 'all' ? 'en' : $('#reviewLanguageFilter').value) : view === 'daily-review' ? (state.reviewMode === 'mixed' ? 'en' : state.cardLanguage) : 'en');
       $('#workspace').hidden = view === 'history' || view === 'settings' || view === 'cards' || view === 'daily-review' || view === 'conversation' || view === 'resources' || view === 'resource-settings';
       $('#archiveView').hidden = view !== 'history';
@@ -4997,13 +6653,42 @@ if (!FEATURES.conversation) {
   });
   document.querySelector('[data-product-view="notebook"]').onclick = () => activateView(state.lastNotebookView);
   document.querySelector('[data-product-view="resources"]').onclick = () => activateView('resources');
-  $('#syncStatus').onclick = () => activateView('settings');
+  const syncStatusPopover = $('#syncStatusPopover');
+  syncStatusPopover.addEventListener('beforetoggle', event => {
+    const open = event.newState === 'open';
+    const trigger = $('#syncStatus');
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      const rect = trigger.getBoundingClientRect();
+      const zoom = rect.width / trigger.offsetWidth || 1;
+      syncStatusPopover.style.setProperty('--sync-popover-top', `${Math.round((rect.bottom + 8) / zoom)}px`);
+    }
+  });
+  $('#syncReviewRecovery').onclick = () => {
+    syncStatusPopover.hidePopover();
+    void openArchiveSyncPanel({ review: true });
+  };
+  $('#exportSyncDiagnostics').onclick = () => downloadJson({
+    version: 1,
+    build: new URL(import.meta.url).pathname.split('/').at(-1),
+    capturedAt: new Date().toISOString(),
+    state: syncState(),
+    notebook: engine?.syncDiagnostics(),
+    collections: collectionsSyncClient()?.syncDiagnostics(),
+  }, 'raven-sync-diagnostics');
+  $('#openSyncSettings').onclick = () => {
+    syncStatusPopover.hidePopover();
+    openArchiveSyncPanel();
+  };
   $('#collapseFlashcards').onclick = () => setFlashcardPanelCollapsed(true);
   $('#restoreFlashcards').onclick = () => setFlashcardPanelCollapsed(false);
   window.addEventListener('popstate', () => activateView(applyRouteControls(), null, { updateUrl: true, replaceUrl: true }));
 
   // ── 初始化：先读取引擎并完成一次候选迁移，再使用投影 ────────────
-  $('#docTitle').value = state.title || '';
+  const draftTitle = state.title || '';
+  $('#docTitle').value = !state.editingArchiveId && LEGACY_DEFAULT_DOCUMENT_TITLES.has(draftTitle)
+    ? DEFAULT_DOCUMENT_TITLE
+    : draftTitle;
   $('#documentDate').value = state.documentDate;
   setEditorContent(state.html || '');
   const hasDraft = Boolean(editorText().trim() || state.html);
@@ -5019,7 +6704,7 @@ if (!FEATURES.conversation) {
       onChange: () => {
         if (!syncInitialized || engine !== instance || activeScope !== initialScope) return;
         applySyncProjection();
-        if (instance.status().pending) scheduleSyncFlush(instance);
+        if (instance.status().pending) scheduleSyncFlush();
       },
     }),
     NotebookSync.open({
@@ -5032,12 +6717,12 @@ if (!FEATURES.conversation) {
         if (!syncInitialized || activeScope !== initialScope) return;
         if (collectionsEngine === collectionInstance) {
           applySyncProjection();
-          if (collectionInstance.status().pending) scheduleSyncFlush(collectionInstance);
+          if (collectionInstance.status().pending) scheduleSyncFlush();
         }
         else if (collectionsRecoveryEngine === collectionInstance) {
           updateSyncIndicator();
           renderSyncPanel();
-          if (collectionInstance.status().pending) scheduleSyncFlush(collectionInstance);
+          if (collectionInstance.status().pending) scheduleSyncFlush();
         }
       },
     }),
@@ -5046,13 +6731,12 @@ if (!FEATURES.conversation) {
   const collectionStatus = collectionInstance.status();
   const useCollections = collectionStatus.collectionsSchema >= 1 &&
     collectionStatus.remoteMode === 'active' &&
-    (collectionStatus.objects > 0 || collectionStatus.pending || collectionStatus.conflicts ||
-      collectionStatus.candidates || collectionStatus.epochChanged);
+    collectionStatus.ready;
   if (useCollections) collectionsEngine = collectionInstance;
   else if (collectionStatus.pending || collectionStatus.conflicts || collectionStatus.candidates ||
       collectionStatus.preserved || collectionStatus.stagedBackups || collectionStatus.epochChanged) {
     collectionsRecoveryEngine = collectionInstance;
-  } else collectionInstance.close();
+  } else collectionsProbe = collectionInstance;
 
   const legacyFingerprint = raw => {
     if (typeof raw !== 'string') return null;
@@ -5076,7 +6760,7 @@ if (!FEATURES.conversation) {
       migration[`${fingerprintKey}UnreadableRaw`] = raw;
       migration[fingerprintKey] = fingerprint;
       localStorage.setItem(migrationKey, JSON.stringify(migration));
-      if (announce) notify('检测到旧标签页数据，但格式无效；原始内容已保留在迁移备份中。', 'error');
+      if (announce) notify('Data from an older tab has an invalid format. The migration backup still contains the original data.', 'error');
       return false;
     }
     const payload = parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
@@ -5101,7 +6785,7 @@ if (!FEATURES.conversation) {
     migration.lastLegacyHandoffAt = new Date().toISOString();
     localStorage.setItem(migrationKey, JSON.stringify(migration));
     if (syncInitialized) applySyncProjection();
-    if (announce) notify('检测到旧标签页的新修改，已保留为待确认恢复内容。');
+    if (announce) notify('Changes from an older tab are ready to review in recovery.');
     return true;
   };
 
@@ -5144,7 +6828,7 @@ if (!FEATURES.conversation) {
         : null;
     if (fingerprintKey) {
       void preserveLaterLegacyWrite(event.newValue, fingerprintKey, true)
-        .catch(error => notify(`旧标签页修改尚未导入：${error.message}。原 localStorage 内容仍保留。`, 'error'));
+        .catch(error => notify('Could not import changes from an older tab. Your original browser data is safe.', 'error'));
     }
   });
   const resourcesStore = resourceEngine();
@@ -5182,9 +6866,9 @@ if (!FEATURES.conversation) {
   const status = document.querySelector('#saveStatus');
   if (status) {
     status.dataset.state = 'error';
-    status.innerHTML = '<span class="local-save-dot" aria-hidden="true"></span><span class="save-status-copy">初始化失败</span>';
+    status.innerHTML = '<span class="local-save-dot" aria-hidden="true"></span><span class="save-status-copy">Initialization failed</span>';
   }
   console.error('同步初始化失败：', error);
   const { notify } = createFeedback(selector => document.querySelector(selector));
-  notify(`同步初始化失败：${error.message}。请保留本机数据，勿直接覆盖恢复备份。`, 'error');
+  notify('Could not initialize sync. Keep your local data and backup.', 'error');
 });

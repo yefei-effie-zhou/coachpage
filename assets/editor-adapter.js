@@ -124,7 +124,7 @@ export function createEditorAdapter({ host, mount, placeholder }) {
       attributes: {
         class: 'tiptap',
         spellcheck: 'true',
-        'aria-label': '文本编辑区',
+        'aria-label': 'Document editor',
       },
     },
     onUpdate() {
@@ -175,6 +175,17 @@ export function createEditorAdapter({ host, mount, placeholder }) {
     instance,
     onUpdate(handler) { updateHandler = handler },
     getHTML() { return instance.getHTML() },
+    headings() {
+      const headings = []
+      instance.state.doc.descendants((node, position) => {
+        if (node.type.name !== 'heading') return
+        const target = instance.view.nodeDOM(position)
+        const label = node.textBetween(0, node.content.size, ' ', inline => inline.attrs.base || '').trim()
+        if (target instanceof HTMLElement && label) headings.push({ key: position, level: node.attrs.level, label, target })
+        return false
+      })
+      return headings
+    },
     getText() { return instance.getText({ blockSeparator: '\n' }) },
     setContent(html = '') {
       suppressUpdates = true

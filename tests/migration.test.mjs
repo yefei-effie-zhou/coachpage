@@ -55,6 +55,8 @@ async function databaseFor(snapshot) {
     'migrations/0001_collections_migration_runtime.sql',
     'migrations/0002_collections_schema.sql',
     'migrations/0003_collections_indexes.sql',
+    'migrations/0006_collection_desk_metadata.sql',
+    'migrations/0007_paper_style.sql',
   ]) {
     db.exec(await readFile(new URL(file, root), 'utf8'));
   }

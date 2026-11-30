@@ -1,3 +1,4 @@
+import { readPaperStyle } from './shared/paper-style.js';
 import {
   CollectionError,
   canonicalCollectionsSnapshot,
@@ -1154,7 +1155,7 @@ function syncSettings(value, previous = null) {
     syncAssert(Array.isArray(source) && source.length <= limit, `${key} 必须是数组且不能超过 ${limit} 项。`);
     result[key] = source.map(item => {
       const allowed = key === 'decks'
-        ? ['id', 'name', 'emoji', 'description', 'created_at', 'updated_at']
+        ? ['id', 'name', 'emoji', 'description', 'cover_color', 'paper_style', 'created_at', 'updated_at']
         : ['id', 'name', 'emoji'];
       syncAssert(syncRecord(item) && Object.keys(item).every(k => allowed.includes(k)), `${key} 项格式无效。`);
       const id = syncId(item.id), name = syncText(item.name, 'name', 80, true).trim();
@@ -1169,19 +1170,38 @@ function syncSettings(value, previous = null) {
       };
       if (key === 'decks') {
         const prior = previousById.get(id);
+        const cover = Object.hasOwn(item, 'cover_color') ? item.cover_color : prior?.cover_color;
+        syncAssert(cover == null || ['sage', 'clay', 'oat', 'blue', 'lilac', 'rose'].includes(cover), 'Invalid deck cover color.');
+        if (cover != null) definition.cover_color = cover;
+        const paper = Object.hasOwn(item, 'paper_style') ? item.paper_style : prior?.paper_style;
+        syncAssert(paper == null || readPaperStyle(paper), 'Invalid deck paper style.');
+        if (paper != null) definition.paper_style = paper;
         const requestedCreatedAt = item.created_at === undefined ? null : syncTime(item.created_at, null);
         const requestedUpdatedAt = item.updated_at === undefined ? null : syncTime(item.updated_at, null);
         syncAssert(item.created_at === undefined || requestedCreatedAt !== null, 'Deck created_at 无效。');
         syncAssert(item.updated_at === undefined || requestedUpdatedAt !== null, 'Deck updated_at 无效。');
         definition.created_at = prior?.created_at || requestedCreatedAt || timestamp;
         const changed = !prior || prior.name !== definition.name || (prior.emoji || '') !== definition.emoji ||
-          (prior.description || '') !== definition.description;
+          (prior.description || '') !== definition.description || prior.cover_color !== definition.cover_color || prior.paper_style !== definition.paper_style;
         definition.updated_at = changed
           ? timestamp
           : prior?.updated_at || requestedUpdatedAt || definition.created_at;
       }
       return definition;
     });
+  }
+  const order = value.manual_order ?? previous?.manual_order;
+  if (order !== undefined) {
+    syncAssert(syncRecord(order) && Object.keys(order).length <= 502 && JSON.stringify(order).length <= 400000, 'Invalid manual order.');
+    result.manual_order = Object.fromEntries(Object.entries(order).map(([scope, ids]) => {
+      if (scope !== 'desk' && scope !== 'unsorted') {
+        syncAssert(scope.startsWith('deck:'), 'Invalid order scope.');
+        syncId(scope.slice(5));
+      }
+      syncAssert(Array.isArray(ids) && ids.length <= 10000 && new Set(ids).size === ids.length, 'Invalid ordered IDs.');
+      return [scope, ids.map(id => syncId(id))];
+    }).filter(([scope]) => !scope.startsWith('deck:') || result.decks.some(deck => deck.id === scope.slice(5))));
+    if (result.manual_order.desk) result.manual_order.desk = result.manual_order.desk.filter(id => result.decks.some(deck => deck.id === id));
   }
   const groupIds = new Set(result.groups.map(group => group.id));
   syncAssert(result.types.every(type => !type.group || groupIds.has(type.group)), 'Type 引用了不存在的旧 Group。');
@@ -1310,8 +1330,8 @@ function syncNormalizeData(op, current, snapshot) {
   const allowedFields = {
     card: ['id', 'text', 'sentence', 'meaning', 'note', 'level', 'next_review', 'language', 'created_at', 'updated_at'],
     document: ['id', 'document_date', 'title', 'html', 'video_url', 'audio_url', 'annotations', 'language', 'created_at', 'updated_at'],
-    resource: ['id', 'name', 'url', 'type', 'language_id', 'language', 'legacy_language', 'topic', 'description', 'emoji', 'tag_ids', 'deck_ids', 'status', 'completed_at', 'created_at', 'updated_at'],
-    settings: ['id', 'schema_version', 'languages', 'groups', 'types', 'tags', 'decks'],
+    resource: ['id', 'name', 'url', 'type', 'language_id', 'language', 'legacy_language', 'topic', 'description', 'emoji', 'tag_ids', 'deck_ids', 'status', 'completed_at', 'rating', 'murmurs', 'paper_style', 'created_at', 'updated_at'],
+    settings: ['id', 'schema_version', 'languages', 'groups', 'types', 'tags', 'decks', 'manual_order'],
   };
   syncAssert(Object.keys(op.patch).every(key => allowedFields[op.entity].includes(key)), 'patch 含有未知字段。');
   syncAssert(op.patch.id === undefined || op.patch.id === op.id, 'patch.id 不能修改对象 ID。');
@@ -1391,6 +1411,27 @@ function syncNormalizeData(op, current, snapshot) {
       const valid = new Set(config.map(item => item.id));
       syncAssert(data[field].every(id => valid.has(id)), `${field} 引用了不存在的配置。`);
     }
+    const paper = Object.hasOwn(value, 'paper_style') ? value.paper_style : current?.data.paper_style;
+    syncAssert(paper == null || readPaperStyle(paper), 'Invalid resource paper style.');
+    if (paper != null) data.paper_style = paper;
+    const rating = value.rating ?? null;
+    syncAssert(rating === null || (Number.isInteger(rating) && rating >= 1 && rating <= 10), 'Rating must be an integer from 1 to 10.');
+    if (rating !== null) data.rating = rating;
+    const murmurs = value.murmurs ?? [];
+    syncAssert(Array.isArray(murmurs) && murmurs.length <= 100, 'A resource can contain up to 100 murmurs.');
+    const murmurIds = new Set();
+    const cleanedMurmurs = murmurs.map(note => {
+      syncAssert(syncRecord(note), 'Invalid murmur.');
+      const id = syncId(note.id, 'murmur ID');
+      syncAssert(!murmurIds.has(id), 'Murmur IDs must be unique.');
+      murmurIds.add(id);
+      const text = syncText(note.text, 'murmur text', 4000, true);
+      const created_at = syncTime(note.created_at, null), updated_at = syncTime(note.updated_at, null);
+      syncAssert(text.trim() && created_at && updated_at && updated_at >= created_at, 'Invalid murmur text or dates.');
+      return { id, text, created_at, updated_at };
+    });
+    syncAssert(new TextEncoder().encode(JSON.stringify(cleanedMurmurs)).length <= 60000, 'Murmurs exceed the storage limit for this resource.');
+    if (cleanedMurmurs.length) data.murmurs = cleanedMurmurs;
     data.status = value.status ?? 'backlog';
     syncAssert(['backlog', 'active', 'completed'].includes(data.status), 'status 无效。');
     data.completed_at = value.completed_at ? syncTime(syncText(value.completed_at, 'completed_at', 40), null) : '';

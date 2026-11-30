@@ -1,0 +1,246 @@
+@font-face {
+  font-family: "Kevin Sans Hand";
+  src: url("./fonts/KevinSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  size-adjust: 88%;
+  ascent-override: 120.45%;
+  descent-override: 60.23%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Kevin Sans Hand";
+  src: url("./fonts/KevinSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+  size-adjust: 88%;
+  ascent-override: 120.45%;
+  descent-override: 60.23%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Kevin Sans Script";
+  src: url("./fonts/KevinSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+  size-adjust: 75%;
+  ascent-override: 128%;
+  descent-override: 40%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Kevin Sans Type";
+  src: url("./fonts/KevinSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+  size-adjust: 82%;
+  ascent-override: 85.37%;
+  descent-override: 36.59%;
+  line-gap-override: 0%;
+}
+
+:root {
+  --raven-ui-font: "Kevin Sans Hand", var(--desk-type);
+  --raven-display-font: "Kevin Sans Script", var(--desk-type);
+  --raven-stamp-font: "Kevin Sans Type", var(--desk-type);
+  --raven-content-font-sc: "Source Sans 3 Variable", "Noto Sans SC Variable", "Noto Sans JP Variable", "PingFang SC", "Hiragino Sans", sans-serif;
+  --raven-content-font-jp: "Source Sans 3 Variable", "Noto Sans JP Variable", "Noto Sans SC Variable", "Hiragino Sans", "PingFang SC", sans-serif;
+  --raven-content-font: var(--raven-content-font-sc);
+  --raven-page-size: 32px;
+  --raven-document-size: 28px;
+  --raven-body-size: 14px;
+  --raven-meta-size: 12px;
+  --raven-toolbar-label: 14px;
+  --raven-toolbar-gap: 8px;
+  --raven-control-height: 34px;
+  --raven-icon-size: 18px;
+}
+:lang(ja) { --raven-content-font: var(--raven-content-font-jp); }
+:lang(zh) { --raven-content-font: var(--raven-content-font-sc); }
+
+.toolbar-icon,
+.app :is(#archiveView, #resourcesView, #reviewView, #resourceSettingsView) svg.toolbar-icon {
+  display: inline-block;
+  flex: none;
+  inline-size: var(--raven-icon-size);
+  block-size: var(--raven-icon-size);
+  vertical-align: middle;
+  fill: currentColor;
+  stroke: none;
+  pointer-events: none;
+}
+[data-toolbar-icon] { display: inline-flex; flex: none; }
+.small-icon, .document-content-meta, .document-meta-controls { --raven-icon-size: 14px; }
+.raven-toolbar, .raven-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px var(--raven-toolbar-gap);
+  min-width: 0;
+}
+.raven-toolbar .doc-button, .app .collection-desk-head .doc-button,
+.app #workspace .document-controls .doc-button {
+  min-height: var(--raven-control-height);
+  font-family: var(--raven-ui-font);
+  font-size: var(--raven-toolbar-label);
+  letter-spacing: normal;
+}
+.raven-toolbar .doc-button[hidden], .raven-toolbar [hidden] { display: none !important; }
+.raven-action-menu { position: relative; }
+.raven-action-menu > summary { list-style: none; }
+.raven-action-menu > summary::-webkit-details-marker { display: none; }
+.raven-action-menu[open] { z-index: 25; }
+.raven-action-menu > .archive-menu-actions { inset-inline: auto 0; min-width: min(185px, 70vw); }
+.raven-action-menu > .archive-menu-actions button { width: 100%; justify-content: flex-start; }
+.raven-action-menu > .archive-menu-actions button:focus-visible, .raven-toolbar :is(button, summary, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+#resourcesView #collectionModeToolbar { min-height: var(--raven-control-height); }
+#resourcesView #collectionModeToolbar #resourceSelectionBar {
+  z-index: auto;
+  display: flex;
+  gap: 3px 6px;
+}
+#resourcesView #collectionModeToolbar #resourceSelectionBar[hidden] { display: none; }
+#collectionModeToolbar #doneOrganizing { margin-inline-start: auto; }
+#deskOrderHint { align-items: center; gap: 7px; }
+#deskOrderHint:not([hidden]) { display: inline-flex; }
+#resourcesView[data-desk-context="detail"] #collectionModeToolbar { display: none; }
+#resourcesView .desk-toolbar > .desk-search { flex-basis: 260px; max-width: 540px; }
+#resourcesView .desk-search { position: relative; }
+.desk-search-icon { position: absolute; z-index: 1; inset-inline-start: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+#resourcesView .desk-search #resourceSearch { padding-inline-start: 32px; }
+#deskBrowseFilters :is(select, label) { font-family: var(--raven-ui-font); letter-spacing: normal; }
+#deskBrowseFilters #resourceGrouping { width: auto; }
+#deskBrowseFilters .desk-sort-control { display: inline-flex; align-items: center; gap: 5px; }
+
+#resourceSort { appearance: none; width: auto; min-width: 0; min-height: 30px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+#collectionModeToolbar [data-bulk-menu] > .archive-menu-actions { inset-inline: 0 auto; }
+#collectionModeToolbar [data-bulk-menu]:last-child > .archive-menu-actions { inset-inline: auto 0; }
+#resourceBatchForm { display: grid; gap: 8px; }
+#resourceBatchForm p { margin: 0; font: 400 var(--raven-meta-size)/1.35 var(--raven-content-font); }
+#resourceBatchForm .dialog-actions { margin-block-start: 10px; }
+#resourceBatchForm select { min-width: 0; width: 100%; }
+
+.app .coach-brand,
+#mainContent #collectionStackTitle,
+#archiveView #archiveListHeader h2,
+#reviewView .flashcards-heading h2 {
+  font-family: var(--raven-display-font);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -.01em;
+}
+#mainContent #collectionStackTitle, #archiveView #archiveListHeader h2, #reviewView .flashcards-heading h2 { font-size: var(--raven-page-size); }
+.app .nav button, .app .product-tab strong { letter-spacing: normal; font-family: var(--raven-ui-font); }
+#archiveView { --file-content-font: var(--raven-content-font); }
+#archiveDates :is(.archive-name, .archive-file-summary, .archive-file-meta, .archive-rename-input) { font-family: var(--raven-content-font); }
+#resourcesView :is(.desk-card-title, .desk-card-description, .desk-card-meta, .desk-card-murmur, .desk-card-footer, .murmur-note p, #resourceDetailName, #resourceDetailDescription, #resourceDetailMeta, #deskContextCount),
+#reviewView :is(.study-card-term, .study-card-sentence, .study-card-definition, .study-card-language, .review-list-front) {
+  font-family: var(--raven-content-font);
+  letter-spacing: normal;
+}
+#resourcesView .desk-resource-card .desk-card-title { font-size: clamp(16px, 1.35vw, 18px); font-weight: 600; }
+#resourcesView .desk-resource-card .desk-card-description { font-size: var(--raven-body-size); line-height: 1.45; }
+#resourcesView :is(.desk-card-meta, .desk-card-footer, #deskContextCount) { font-size: var(--raven-meta-size); }
+#resourcesView .desk-card-footer > span:first-child { letter-spacing: normal; }
+#resourcesView .desk-card-rating { font-family: var(--raven-stamp-font); }
+
+#archiveView #archiveReader, #workspace #noteDetails { overflow: visible; min-width: 0; }
+#archiveView #archiveReader > .archive-reader-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+}
+.document-controls {
+  justify-content: space-between;
+  align-items: center;
+}
+.document-controls .raven-toolbar-actions { margin-inline-start: auto; justify-content: flex-end; }
+.document-controls .document-back { padding-inline-start: 0; }
+#archiveView #archiveReader .document-content-title,
+.app #workspace #noteDetails #docTitle {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font: 600 var(--raven-document-size)/1.35 var(--raven-content-font) !important;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.app #workspace #noteDetails #docTitle {
+  padding: 0;
+  resize: none;
+  field-sizing: content;
+  min-height: 1.35em;
+  white-space: pre-wrap;
+}
+#archiveView .document-content-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 7px;
+  margin: 0;
+  font: 400 var(--raven-meta-size)/1.4 var(--raven-content-font);
+  letter-spacing: normal;
+  color: #4f5e57;
+}
+.document-content-meta span { display: inline-flex; align-items: center; gap: 4px; }
+.document-content-meta span + span::before { content: "·"; padding-inline-end: 3px; }
+.document-date-field { display: inline-flex; align-items: center; gap: 4px; }
+#workspace #openMediaBtn { display: inline-flex; align-items: center; gap: 5px; }
+.app #workspace #noteDetails { gap: 6px; padding-block: 8px 11px; }
+.app #workspace .document-save-actions { min-height: 0; padding-block: 0; }
+#workspace #editorModeToggle[hidden] { display: none; }
+#readerDetailsDialog .archive-detail-title { font: 600 20px/1.35 var(--raven-content-font); overflow-wrap: anywhere; }
+#readerDetailsDialog { max-height: min(80dvh, 620px); overflow: auto; }
+#archiveReader .archive-rename-input { width: 100%; font: 600 var(--raven-document-size)/1.35 var(--raven-content-font); }
+
+@media (max-width: 700px) {
+  :root { --raven-page-size: 24px; --raven-document-size: 22px; --raven-body-size: 13px; --raven-meta-size: 12px; --raven-toolbar-label: 13px; --raven-toolbar-gap: 5px; }
+  #resourcesView .desk-toolbar > .desk-search { flex-basis: 100%; max-width: none; }
+  #resourcesView .desk-search #resourceSearch { font-size: 16px; }
+  #resourcesView .raven-toolbar :is(button, summary), .app #mainContent .document-controls :is(button, summary) { min-height: 44px; }
+  #resourcesView .raven-toolbar .doc-icon-button, .app #mainContent .document-controls .doc-icon-button { min-width: 44px; }
+  #resourcesView .raven-toolbar .archive-menu-actions button { white-space: normal; }
+  #resourcesView #collectionModeToolbar #resourceSelectionBar { gap: 2px 3px; }
+  #resourcesView #collectionModeToolbar .doc-button { padding-inline: 6px; }
+  #deskBrowseFilters .desk-sort-control { max-width: 100%; }
+  #deskBrowseFilters #resourceSort { max-width: 128px; }
+  #archiveView #archiveReader > .archive-reader-head { gap: 4px; margin-bottom: 10px; }
+}
+#reviewView .flashcard :is(.flashcard-language, .flashcard-body, .flashcard-answer) {
+  font-family: var(--raven-content-font);
+  letter-spacing: normal;
+}
+#reviewView .flashcard :is(.flashcard-body strong, .flashcard-body span, .flashcard-answer span) {
+  font-family: var(--raven-content-font);
+  letter-spacing: normal;
+}
+#reviewView .flashcard-body strong { font-weight: 600; }
+.document-controls .mobile-outline-trigger:not([hidden]) { display: inline-flex !important; }
+
+@media (max-width: 700px) {
+  #resourcesView #collectionModeToolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  #collectionModeToolbar #doneOrganizing { grid-column: 2; grid-row: 1; }
+  #collectionModeToolbar #resourceSelectionCount { align-self: center; }
+  .document-controls .raven-toolbar-actions { flex: 0 1 auto; }
+}
+@media (max-width: 700px) {
+  #collectionModeToolbar { position: relative; }
+  #collectionModeToolbar [data-bulk-menu] { position: static; }
+  #collectionModeToolbar [data-bulk-menu] > .archive-menu-actions,
+  #collectionModeToolbar [data-bulk-menu]:last-child > .archive-menu-actions {
+    inset-block-start: calc(100% + 4px);
+    inset-inline: 0 auto;
+  }
+}

@@ -264,6 +264,8 @@ test('same-scope backup imports preserve IDs while cross-scope imports create co
     deck_ids: [],
     status: 'backlog',
     created_at: '2026-02-01T00:00:00.000Z',
+    rating: 8,
+    murmurs: [{ id: 'note-1', text: 'Café\n日本語', created_at: '2026-02-01T00:00:00.000Z', updated_at: '2026-02-01T00:00:00.000Z' }],
   };
 
   await client.stageBackup({
@@ -279,6 +281,9 @@ test('same-scope backup imports preserve IDs while cross-scope imports create co
     deck_ids: [],
   });
   assert.equal(preservedId, resource.id);
+  const restored = client.view('resource').find(item => item.id === preservedId);
+  assert.equal(restored.rating, 8);
+  assert.deepEqual(restored.murmurs, resource.murmurs);
 
   await client.stageBackup({
     version: 3,
@@ -293,6 +298,7 @@ test('same-scope backup imports preserve IDs while cross-scope imports create co
     deck_ids: [],
   });
   assert.notEqual(copyId, 'cross-scope-resource');
+  assert.deepEqual(client.view('resource').find(item => item.id === copyId).murmurs, resource.murmurs);
 });
 
 test('backup staging can split Notebook and Collections content without duplicating candidates', async () => {
@@ -1057,4 +1063,96 @@ test('same-name Tags and Decks map old IDs during cross-scope restore', async ()
   const restored = client.view('resource').find(item => item.id === id);
   assert.deepEqual(restored.tag_ids, ['tag-base']);
   assert.deepEqual(restored.deck_ids, ['deck-current']);
+});
+
+test('Notebook retries the same mutation after an invalid acknowledgement and exports only metadata', async () => {
+  const id = crypto.randomUUID();
+  const remote = { protocol: 2, epoch: 'ack-test', head: 0, objects: [] };
+  const sent = [];
+  let receipt;
+  const client = await NotebookSync.open({
+    scope: 'https://worker.example',
+    fetchState: async () => clone(remote),
+    sendOperation: async op => {
+      sent.push(op.opId);
+      if (receipt) return clone(receipt);
+      const object = { entity: 'document', id, deleted: false, revision: 1, data: { id, ...op.patch } };
+      remote.head = 1;
+      remote.objects.push(object);
+      receipt = { ok: true, epoch: remote.epoch, head: 1, opId: op.opId, object };
+      return { ...receipt, object: { ...object, revision: 0 } };
+    },
+  });
+  clients.push(client);
+  await client.put('document', id, { title: 'Sensitive title', html: '<p>Private text</p>' });
+  await client.sync();
+  assert.equal(client.status().pending, 1);
+  const diagnostics = client.syncDiagnostics();
+  assert.equal(diagnostics.pending[0].lastHttpStatus, 200);
+  assert.equal(diagnostics.pending[0].lastResult, 'Invalid acknowledgement');
+  assert.doesNotMatch(JSON.stringify(diagnostics), /Sensitive title|Private text/);
+  await client.sync();
+  assert.equal(client.status().pending, 0);
+  assert.equal(sent[0], sent[1]);
+  assert.equal(remote.objects.length, 1);
+  assert.equal(client.view('document')[0].id, id);
+});
+
+test('a paused conflict retains its Notebook mutation while unrelated Notebook edits can retry', async () => {
+  const remote = { protocol: 2, epoch: 'blocked-test', head: 1, objects: [
+    { entity: 'document', id: 'document-a', revision: 1, deleted: false, data: { id: 'document-a', title: 'Before' } },
+  ] };
+  const client = await NotebookSync.open({
+    scope: 'https://worker.example',
+    fetchState: async () => clone(remote),
+    sendOperation: async op => {
+      const object = { entity: op.entity, id: op.id, deleted: false, revision: ++remote.head, data: { id: op.id, ...op.patch } };
+      remote.objects.push(object);
+      return { ok: true, epoch: remote.epoch, head: remote.head, opId: op.opId, object };
+    },
+  });
+  clients.push(client);
+  await client.put('document', 'document-a', { title: 'Local edit' });
+  remote.objects[0] = { ...remote.objects[0], revision: ++remote.head, data: { id: 'document-a', title: 'Remote edit' } };
+  await client.sync();
+  assert.equal(client.status().blocker, 'conflict');
+  await client.put('card', 'card-b', { text: 'Independent edit' });
+  await client.sync();
+  assert.equal(client.status().pending, 1);
+  assert.equal(client.syncDiagnostics().pending[0].entity, 'document');
+  assert.equal(remote.objects.some(object => object.id === 'card-b'), true);
+  assert.equal(client.details().conflicts[0].local.data.title, 'Local edit');
+});
+
+test('manual order rebases independent scopes and keeps intersecting edits in recovery', async () => {
+  const remote = remoteFixture();
+  const settings = remote.objects[0];
+  const updateRemoteOrder = manual_order => {
+    settings.revision = ++remote.head;
+    settings.data.manual_order = manual_order;
+  };
+  const client = await NotebookSync.open({
+    scope: 'https://worker.example',
+    storageKey: 'collection-order-rebase',
+    fetchState: async () => clone(remote),
+    sendOperation: async operation => {
+      assert.equal(operation.baseRevision, settings.revision);
+      updateRemoteOrder(clone(operation.patch.manual_order));
+      return { ok: true, epoch: remote.epoch, head: remote.head, opId: operation.opId, object: clone(settings) };
+    },
+  });
+  clients.push(client);
+  await client.put('settings', 'resources', { manual_order: { unsorted: ['resource-1'] } });
+  updateRemoteOrder({ desk: ['deck-a', 'deck-b'] });
+  await client.sync();
+  assert.deepEqual(settings.data.manual_order, { desk: ['deck-a', 'deck-b'], unsorted: ['resource-1'] });
+  assert.equal(client.status().pending, 0);
+
+  await client.put('settings', 'resources', { manual_order: { ...settings.data.manual_order, unsorted: ['resource-2', 'resource-1'] } });
+  updateRemoteOrder({ ...settings.data.manual_order, unsorted: ['resource-1', 'resource-3'] });
+  await client.sync();
+  assert.equal(client.status().conflicts, 1);
+  assert.equal(client.status().pending, 1);
+  assert.deepEqual(settings.data.manual_order.unsorted, ['resource-1', 'resource-3']);
+  assert.deepEqual(client.details().conflicts[0].local.data.manual_order.unsorted, ['resource-2', 'resource-1']);
 });
