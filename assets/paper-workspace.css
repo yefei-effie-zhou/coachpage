@@ -130,15 +130,22 @@ body:is([data-active-view="resources"], [data-active-view="resource-settings"]) 
 .app .editor { font-size: 16px; line-height: 1.8; padding-inline: 0; background: transparent; }
 .app .editor-mount { min-width: 0; overflow-wrap: anywhere; }
 .app .editor, .app .archive-transcript, .app .context-passage p,
-#workspace #editorMount, .note-font-preview { font-family: var(--note-text-font, var(--raven-content-font)) !important; }
-body[data-note-font="hand"] { --note-text-font: var(--desk-type); }
-body[data-note-font="sans"] { --note-text-font: system-ui, "PingFang SC", "Hiragino Sans", sans-serif; }
-body[data-note-font="serif"] { --note-text-font: Georgia, "Songti SC", "Hiragino Mincho ProN", serif; }
-body[data-note-font="mono"] { --note-text-font: ui-monospace, "PingFang SC", "Hiragino Sans", monospace; }
-#noteDisplaySettings { display: grid; gap: 7px; }
-#noteFont, #resourceGrouping { min-height: 36px; padding: 5px 8px; border: 1px solid var(--desk-line); border-radius: var(--desk-radius); background: var(--desk-sheet); }
-#noteDisplaySettings .note-font-preview { margin: 4px 0 0; padding: 10px; border: 1px dashed var(--desk-line); color: var(--ink); font-size: 16px; }
-#noteFontStatus:empty { display: none; }
+#workspace #editorMount { font-family: var(--raven-content-font) !important; }
+:root[data-system-font="nunito"] { --desk-type: var(--raven-content-font); }
+:root[data-system-font="sans"] { --desk-type: system-ui, "PingFang SC", "Hiragino Sans", sans-serif; }
+:root[data-system-font="serif"] { --desk-type: Georgia, "Songti SC", "Hiragino Mincho ProN", serif; }
+:root[data-system-font="mono"] { --desk-type: ui-monospace, "PingFang SC", "Hiragino Sans", monospace; }
+:root[data-system-font]:not([data-system-font="hand"]) {
+  --raven-ui-font: var(--desk-type);
+  --raven-display-font: var(--desk-type);
+  --raven-stamp-font: var(--desk-type);
+  --raven-ink-normal: 0px;
+  --raven-ink-strong: 0px;
+}
+#systemDisplaySettings { display: grid; gap: 7px; }
+#systemFont, #resourceGrouping { min-height: 36px; padding: 5px 8px; border: 1px solid var(--desk-line); border-radius: var(--desk-radius); background: var(--desk-sheet); }
+#systemDisplaySettings .system-font-preview { margin: 4px 0 0; padding: 7px 0; border-bottom: 1px solid #83776240; color: var(--ink); font: 16px var(--raven-ui-font); }
+#systemFontStatus:empty { display: none; }
 
 .desk-right { min-width: 0; display: grid; gap: 15px; }
 .desk-right[hidden], .desk-outline[hidden], #resourcesView[hidden] { display: none; }
@@ -724,7 +731,6 @@ body[data-active-view] .app .btn.primary:hover { background-color: #edb391; }
 }
 .settings-preview { margin-top: 6px; width: 100%; }
 .settings-preview > span { color: var(--muted); font-size: 12px; }
-#noteDisplaySettings .note-font-preview { margin: 4px 0 0; padding: 7px 0; border: 0; border-bottom: 1px solid #83776240; }
 .settings-feedback:empty { display: none; }
 .settings-feedback[data-error="true"], #syncEpochWarning { color: var(--danger); }
 .settings-connection-status { margin: 0; }
@@ -849,6 +855,8 @@ body[data-active-view] .app .btn.primary:hover { background-color: #edb391; }
 }
 
 .app .header-actions #syncStatus { gap: 6px; min-height: 34px; width: auto !important; letter-spacing: normal; }
+.app .header-actions #siteSettings { min-height: 34px; color: var(--ink); }
+.app .header-actions #siteSettings[aria-current="page"] { background: var(--desk-marker); }
 .sync-status-icon { display: inline-grid; place-items: center; width: 14px; font-family: system-ui, sans-serif; font-weight: 700; }
 #syncStatus[data-sync-state="saved"] .sync-status-icon { color: #73552f; }
 #syncStatus[data-sync-state="synced"] .sync-status-icon { color: #24664f; }

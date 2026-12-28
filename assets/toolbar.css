@@ -40,8 +40,13 @@
 }
 
 :root {
-  --raven-ui-font: "Kevin Sans Hand", var(--desk-type);
-  --raven-display-font: "Kevin Sans Script", var(--desk-type);
+  --note-hand-font: "Kevin Sans Hand", "Kevin Sans", system-ui, sans-serif;
+  --note-heading-font: "Kevin Sans Script", "Kevin Sans", system-ui, sans-serif;
+  --raven-ui-font: var(--note-hand-font);
+  --raven-nav-size: 15px;
+  --raven-ink-normal: .015em;
+  --raven-ink-strong: .03em;
+  --raven-display-font: var(--note-heading-font);
   --raven-stamp-font: "Kevin Sans Type", var(--desk-type);
   --raven-content-font-sc: "Nunito Variable", "Noto Sans SC Variable", "Noto Sans JP Variable", "PingFang SC", "Hiragino Sans", sans-serif;
   --raven-content-font-jp: "Nunito Variable", "Noto Sans JP Variable", "Noto Sans SC Variable", "Hiragino Sans", "PingFang SC", sans-serif;
@@ -133,11 +138,24 @@
   letter-spacing: -.01em;
 }
 #mainContent #collectionStackTitle, #archiveView #archiveListHeader h2, #reviewView .flashcards-heading h2 { font-size: var(--raven-page-size); }
-.app .nav button, .app .product-tab strong { letter-spacing: normal; font-family: var(--raven-ui-font); }
+.app .side .nav button, #backToExplain, #studyCardForm :is(label, legend) {
+  font: 550 var(--raven-nav-size)/1.3 var(--raven-ui-font);
+  letter-spacing: normal;
+  -webkit-text-stroke-width: var(--raven-ink-normal);
+}
+.app .product-tab strong { letter-spacing: normal; font-family: var(--raven-ui-font); }
+.app .product-tab strong, .document-controls .doc-button, .study-rail button, #studyLanguage {
+  -webkit-text-stroke-width: var(--raven-ink-normal);
+}
+.app .coach-brand, .app .desk-rail-title, #docTitle, .document-content-title,
+.study-rail h2, #makeCard, .study-actions .study-save,
 .app .side .nav button.active, .app > header .product-tab.active strong,
-.app #workspace .document-controls .doc-primary { font-weight: 700; }
+.app #workspace .document-controls .doc-primary {
+  font-weight: 700;
+  -webkit-text-stroke-width: var(--raven-ink-strong);
+}
 #workspace .tiptap :is(h1,h2,h3,h4,h5,h6), #archiveReader .archive-transcript :is(h1,h2,h3,h4,h5,h6) {
-  font-family: var(--raven-display-font);
+  font-family: var(--note-heading-font);
   font-weight: 700;
 }
 #archiveView { --file-content-font: var(--raven-content-font); }
@@ -175,7 +193,7 @@
   min-width: 0;
   margin: 0;
   color: var(--ink);
-  font: 700 var(--raven-document-size)/1.35 var(--raven-display-font) !important;
+  font: 700 var(--raven-document-size)/1.35 var(--note-heading-font) !important;
   letter-spacing: normal;
   overflow-wrap: anywhere;
 }
@@ -185,6 +203,48 @@
   field-sizing: content;
   min-height: 1.35em;
   white-space: pre-wrap;
+}
+#workspace #editorMount .tiptap { font-size: 18px; }
+#editorTools .editor-tool-primary > select {
+  flex: none;
+  width: 76px !important;
+  min-width: 0 !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 3px 5px !important;
+  border: 0;
+  border-radius: 5px;
+  background: #f5f5f2;
+  color: #263333;
+  font: 600 14px var(--raven-content-font) !important;
+  cursor: pointer;
+}
+#editorTools #editorFont { width: 116px !important; }
+#editorTools #editorSize { width: 56px !important; }
+#editorTools .editor-tool-primary > select:hover { background: #ebefea; }
+#editorTools .editor-tool-primary > select:focus-visible { outline: 2px solid var(--desk-link); }
+#editorTools .editor-tool-primary { flex-wrap: wrap !important; overflow: visible !important; }
+.raven-text.face-nunito { font-family: var(--raven-content-font); }
+.raven-text.face-hand { font-family: var(--note-hand-font); }
+.raven-text.face-serif { font-family: Georgia, "Songti SC", serif; }
+.raven-text.face-sans { font-family: system-ui, "PingFang SC", sans-serif; }
+.raven-text.face-mono { font-family: ui-monospace, Menlo, monospace; }
+:is(#workspace, #archiveReader) :is(.tiptap, .archive-transcript, .archive-context-reading).custom-h2 h2 {
+  font-family: var(--h2-face);
+  font-size: var(--h2-size);
+  font-weight: var(--h2-weight);
+  font-style: var(--h2-style);
+  text-decoration: var(--h2-line);
+}
+:is(#workspace, #archiveReader) :is(.tiptap, .archive-transcript, .archive-context-reading).custom-h3 h3 {
+  text-transform: none;
+  letter-spacing: normal;
+  color: inherit;
+  font-family: var(--h3-face);
+  font-size: var(--h3-size);
+  font-weight: var(--h3-weight);
+  font-style: var(--h3-style);
+  text-decoration: var(--h3-line);
 }
 #archiveView .document-content-meta {
   display: flex;
@@ -208,6 +268,7 @@
 #archiveReader .archive-rename-input { width: 100%; font: 700 var(--raven-document-size)/1.35 var(--raven-display-font); }
 
 @media (max-width: 700px) {
+  :root { --raven-nav-size: 13px; }
   :root { --raven-page-size: 24px; --raven-document-size: 22px; --raven-body-size: 13px; --raven-meta-size: 12px; --raven-toolbar-label: 13px; --raven-toolbar-gap: 5px; }
   #resourcesView .desk-toolbar > .desk-search { flex-basis: 100%; max-width: none; }
   #resourcesView .desk-search #resourceSearch { font-size: 16px; }

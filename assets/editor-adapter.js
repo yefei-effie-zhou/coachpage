@@ -6,6 +6,7 @@ import Subscript from '@tiptap/extension-subscript'
 import Superscript from '@tiptap/extension-superscript'
 import { TableKit } from '@tiptap/extension-table'
 import TextAlign from '@tiptap/extension-text-align'
+import { TextAppearance, HeadingStyles, clearHeadingTypography, parseHeadingStyles, withHeadingStyles } from './heading-styles.js'
 
 const Annotation = Mark.create({
   name: 'annotation',
@@ -91,6 +92,8 @@ export function createEditorAdapter({ host, mount, placeholder }) {
     content: '',
     extensions: [
       StarterKit,
+      HeadingStyles,
+      TextAppearance,
       Highlight.configure({ multicolor: true }),
       Placeholder.configure({ placeholder: () => placeholder(), showOnlyWhenEditable: true }),
       Subscript,
@@ -157,7 +160,7 @@ export function createEditorAdapter({ host, mount, placeholder }) {
   return {
     instance,
     onUpdate(handler) { updateHandler = handler },
-    getHTML() { return instance.getHTML() },
+    getHTML() { return withHeadingStyles(instance) },
     headings() {
       const headings = []
       instance.state.doc.descendants((node, position) => {
@@ -171,8 +174,14 @@ export function createEditorAdapter({ host, mount, placeholder }) {
     },
     getText() { return instance.getText({ blockSeparator: '\n' }) },
     setContent(html = '') {
+      const content = parseHeadingStyles(html || '')
+      savedSelection = null
       suppressUpdates = true
-      instance.commands.setContent(html || '', { emitUpdate: false })
+      instance.chain().setContent(content.html, { emitUpdate: false }).command(({ tr }) => {
+        tr.setDocAttribute('h2', content.styles.h2 || null)
+        tr.setDocAttribute('h3', content.styles.h3 || null)
+        return true
+      }).run()
       suppressUpdates = false
     },
     clear() { this.setContent('') },
@@ -206,7 +215,17 @@ export function createEditorAdapter({ host, mount, placeholder }) {
     setBlock(type) {
       if (type === 'p') return chainAtSavedSelection().setParagraph().run()
       if (type === 'blockquote') return chainAtSavedSelection().toggleBlockquote().run()
-      if (type === 'h2' || type === 'h3') return chainAtSavedSelection().toggleHeading({ level: Number(type.slice(1)) }).run()
+      if (type === 'h2' || type === 'h3') {
+        const chain = chainAtSavedSelection().setHeading({ level: Number(type.slice(1)) })
+        if (instance.state.doc.attrs[type]) {
+          chain.command(({ tr }) => {
+            const { from, to } = tr.selection
+            clearHeadingTypography(tr, type, from, to)
+            return true
+          })
+        }
+        return chain.run()
+      }
       if (type === 'pre') return chainAtSavedSelection().toggleCodeBlock().run()
       return false
     },

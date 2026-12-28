@@ -1,6 +1,67 @@
 import { expect, test } from '@playwright/test';
 import { seedPaperWorkspace } from './paper-fixture.js';
 
+test('match H2 and H3 to selected text without changing the document title', async ({ page }, info) => {
+  await page.goto('/?view=editor');
+  await page.locator('#newTextBtn').click();
+  await page.locator('#docTitle').fill('Een ochtend in Utrecht');
+  const editor = page.locator('#editorMount .tiptap');
+  const format = page.locator('[data-editor-format]');
+  await editor.focus();
+  await editor.evaluate(el => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/html', '<h2>De stad</h2><p>Een korte wandeling</p><h3>Bij het station</h3><p>Ik had zin in koffie.</p><p>Het café</p>');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  const select = async text => {
+    const block = editor.getByText(text, { exact: true });
+    await block.click();
+    await block.selectText();
+    await expect.poll(() => page.evaluate(() => getSelection().toString())).toBe(text);
+  };
+  await expect(editor.locator('p').first()).toHaveCSS('font-size', '18px');
+  await select('Een korte wandeling');
+  await page.locator('#editorFont').selectOption('serif');
+  await page.locator('#editorSize').selectOption('32');
+  await page.getByRole('button', { name: 'Bold', exact: true }).click();
+  await format.selectOption('match-h2');
+  const heading = editor.locator('h2').first();
+  await expect(heading).toHaveCSS('font-family', /Georgia/);
+  await expect(heading).toHaveCSS('font-size', '32px');
+  await expect(heading).toHaveCSS('font-weight', '700');
+  await expect(editor.locator('h3')).toHaveCSS('font-family', /Kevin Sans/);
+  await select('Het café');
+  await format.selectOption('h2');
+  await expect(editor.locator('h2')).toHaveCount(2);
+  await expect(editor.locator('h2').last()).toHaveCSS('font-size', '32px');
+  await select('Ik had zin in koffie.');
+  await page.locator('#editorSize').selectOption('22');
+  await format.selectOption('match-h3');
+  await expect(editor.locator('h3')).toHaveCSS('font-size', '22px');
+  await expect(editor.locator('h3')).toHaveCSS('font-weight', '400');
+  await expect(page.locator('#docTitle')).toHaveCSS('font-family', /Kevin Sans/);
+  await page.reload();
+  await expect(heading).toHaveCSS('font-size', '32px');
+  await expect(editor.locator('h3')).toHaveCSS('font-size', '22px');
+  await expect(editor.locator('p').first().locator('.face-serif')).toHaveCSS('font-size', '32px');
+  await format.selectOption('reset-h2');
+  await expect(heading).toHaveCSS('font-family', /Kevin Sans/);
+  await expect(editor.locator('h3')).toHaveCSS('font-size', '22px');
+  await page.locator('[data-editor-command="undo"]').click();
+  await expect(heading).toHaveCSS('font-size', '32px');
+  await heading.click();
+  await page.screenshot({ path: info.outputPath('headings.png') });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.locator('#editorTools').screenshot({ path: info.outputPath('mobile-heading-tools.png') });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await page.locator('#saveAsNewBtn').click();
+  await expect(page.locator('#newTextBtn')).toBeVisible();
+  await page.locator('[data-view="history"]').click();
+  await page.locator('.archive-file-row').filter({ hasText: 'Een ochtend in Utrecht' }).click();
+  await expect(page.locator('.archive-transcript h2').first()).toHaveCSS('font-size', '32px');
+  await expect(page.locator('.archive-transcript h3')).toHaveCSS('font-size', '22px');
+});
+
 test('document actions follow detail, reading and editing states without discarding a draft', async ({ page }) => {
   await seedPaperWorkspace(page);
   await page.goto('/?view=history');

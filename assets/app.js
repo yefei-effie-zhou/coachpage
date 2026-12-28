@@ -8,6 +8,7 @@ import { createFloatingMediaObserver } from './media-observer.js';
 import { NotebookSync } from './sync-v2.js';
 import { createEditorAdapter } from './editor-adapter.js';
 import { createStudyRail } from './study-rail.js';
+import { setupHeadingTools, applyHeadingStyles, parseHeadingStyles } from './heading-styles.js';
 
 mountToolbarIcons(document);
 
@@ -18,7 +19,7 @@ const LEGACY_DEFAULT_DOCUMENT_TITLES = new Set([
   '荷兰语文本', '日语文本', '英语文本', '未命名文本',
   '荷兰语 transcript', '日语 transcript', '英语 transcript', 'Dutch document',
 ]);
-const NOTEBOOK_VIEWS = ['editor', 'history', 'cards', 'settings'];
+const NOTEBOOK_VIEWS = ['editor', 'history', 'cards'];
 if (FEATURES.dailyReview) NOTEBOOK_VIEWS.push('daily-review');
 if (FEATURES.conversation) NOTEBOOK_VIEWS.push('conversation');
 function notebookViewFallback(view) {
@@ -326,30 +327,29 @@ if (!FEATURES.conversation) {
     }
     translatingInterface = false;
   }
-  const noteFont = $('#noteFont');
-  const noteFontKey = 'coachpage-note-font';
+  const systemFont = $('#systemFont');
+  const systemFontKey = 'coachpage-system-font';
 
-  function applyNoteFont(value) {
-    noteFont.value = value;
-    if (!noteFont.value) noteFont.value = 'nunito';
-    document.body.dataset.noteFont = noteFont.value;
+  function applySystemFont(value) {
+    systemFont.value = value;
+    if (!systemFont.value) systemFont.value = 'hand';
+    document.documentElement.dataset.systemFont = systemFont.value;
   }
 
   try {
-    applyNoteFont(localStorage.getItem(noteFontKey));
+    applySystemFont(localStorage.getItem(systemFontKey));
   } catch {
-    applyNoteFont('nunito');
+    applySystemFont('hand');
   }
-  noteFont.onchange = () => {
-    const previous = document.body.dataset.noteFont;
-    const value = noteFont.value;
+  systemFont.onchange = () => {
+    const previous = document.documentElement.dataset.systemFont;
     try {
-      localStorage.setItem(noteFontKey, value);
-      applyNoteFont(value);
-      showPreferenceStatus('#noteFontStatus', true);
+      localStorage.setItem(systemFontKey, systemFont.value);
+      applySystemFont(systemFont.value);
+      showPreferenceStatus('#systemFontStatus', true);
     } catch {
-      applyNoteFont(previous);
-      showPreferenceStatus('#noteFontStatus', false);
+      applySystemFont(previous);
+      showPreferenceStatus('#systemFontStatus', false);
     }
   };
 
@@ -1631,6 +1631,10 @@ if (!FEATURES.conversation) {
       <section class="archive-context-reading" id="archiveContextReading"${reading ? '' : ' hidden'}>${reading ? contextReadingHtml(document, annotations) : ''}</section>
       <section class="archive-annotations"><h3>标注释义</h3>${annotationHtml}</section>
     `;
+    const headingStyles = parseHeadingStyles(document.html).styles;
+    target.querySelectorAll('.archive-transcript, .archive-context-reading').forEach(container => {
+      applyHeadingStyles(container, headingStyles);
+    });
     decorateArchiveHighlights(target, annotations);
     queueNotebookOutline();
     target.dataset.reading = String(reading);
@@ -2462,11 +2466,7 @@ if (!FEATURES.conversation) {
       save();
     };
   });
-  document.querySelectorAll('[data-editor-format]').forEach(select => select.onchange = () => {
-    if (!editorIsEditable()) return notify('请先新建或打开一篇文本。');
-    editorAdapter.setBlock(select.value);
-    save();
-  });
+  setupHeadingTools(editorAdapter.instance, editorAdapter.setBlock, notify);
   document.querySelectorAll('[data-editor-block]').forEach(button => {
     button.onmousedown = event => event.preventDefault();
     button.onclick = () => {
@@ -6305,7 +6305,7 @@ if (!FEATURES.conversation) {
   };
 
   // ── 导航切换 ──────────────────────────────────────
-  const validViews = new Set([...NOTEBOOK_VIEWS, 'resources', 'resource-settings']);
+  const validViews = new Set([...NOTEBOOK_VIEWS, 'settings', 'resources', 'resource-settings']);
   const settingsTabs = [...document.querySelectorAll('[data-settings-tab]')];
   let activeSettingsTab = 'general';
   function selectSettingsTab(name) {
@@ -6509,10 +6509,12 @@ if (!FEATURES.conversation) {
       if (!validViews.has(view)) view = 'editor';
       if (view !== 'resources') resetCollectionMode();
       const isResource = view === 'resources' || view === 'resource-settings';
-      if (!isResource) state.lastNotebookView = view;
+      const isSettings = view === 'settings';
+      if (!isResource && !isSettings) state.lastNotebookView = view;
+      $('#siteSettings').setAttribute('aria-current', isSettings ? 'page' : 'false');
       document.querySelectorAll('.nav button').forEach(x => x.classList.toggle('active', !isResource && (navigationButton ? x === navigationButton : x.dataset.view === view)));
       document.querySelectorAll('[data-product-view]').forEach(button => {
-        const selected = button.dataset.productView === (isResource ? 'resources' : 'notebook');
+        const selected = !isSettings && button.dataset.productView === (isResource ? 'resources' : 'notebook');
         button.classList.toggle('active', selected);
         button.setAttribute('aria-pressed', String(selected));
       });
@@ -6546,7 +6548,7 @@ if (!FEATURES.conversation) {
       if (updateUrl) syncRouteState(view, replaceUrl);
   }
 
-  document.querySelectorAll('.nav button').forEach(b => {
+  document.querySelectorAll('.nav button, #siteSettings').forEach(b => {
     b.onclick = () => activateView(b.dataset.view, b);
   });
   document.querySelector('[data-product-view="notebook"]').onclick = () => activateView(state.lastNotebookView);

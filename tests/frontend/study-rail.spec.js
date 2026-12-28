@@ -71,6 +71,17 @@ test('Explain and save a flashcard from the simplified selection menu', async ({
   await expect(page.locator('#studySentence')).toHaveValue(front);
   await expect(page.locator('#studyLanguage')).toHaveValue('nl');
   await expect(page.locator('#meaning')).toHaveValue(translation.chinese);
+  const labelStyle = el => {
+    const style = getComputedStyle(el);
+    return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.webkitTextStrokeWidth];
+  };
+  const navStyle = await page.locator('.side [data-view="history"]').evaluate(labelStyle);
+  for (const label of await page.locator('#backToExplain, #studyCardForm :is(legend, label)').all()) {
+    expect(await label.evaluate(labelStyle)).toEqual(navStyle);
+  }
+  await expect(page.locator('#studyFront')).toHaveCSS('font-family', /Nunito Variable/);
+  await expect(page.locator('#note')).toHaveCSS('-webkit-text-stroke-width', '0px');
+  await rail.screenshot({ path: info.outputPath('make-card-detail.png') });
   await page.screenshot({ path: info.outputPath('card.png') });
   await page.locator('#studyLanguage').selectOption('en');
   await page.locator('#meaning').fill('Wanted coffee');

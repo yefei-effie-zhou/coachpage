@@ -41,6 +41,9 @@
           <button type="button" class="site-font-reset" id="resetSiteFont">Default</button>
         </div>
       </details>
+      <button type="button" id="siteSettings" class="doc-button doc-ghost doc-icon-button" data-view="settings" aria-label="Settings" title="Settings" aria-controls="settingsView">
+        <span data-toolbar-icon="settings"></span>
+      </button>
       <button class="sync-indicator doc-button doc-ghost" id="syncStatus" type="button" popovertarget="syncStatusPopover" aria-controls="syncStatusPopover" aria-expanded="false">
         <span class="sync-status-icon" id="syncStatusIcon" aria-hidden="true"></span>
         <span id="syncStatusLabel" role="status">Loading</span>
@@ -66,7 +69,6 @@
         <button data-view="history">Documents <span class="count" id="archiveCount">0</span></button>
         <button data-view="cards">Flashcards <span class="count" id="cardListCount">0</span></button>
         <button data-view="daily-review" data-daily-review-control hidden>Today’s review <span class="count" id="dueCount">0</span></button>
-        <button data-view="settings">Settings</button>
       </div>
       <div class="side-section" data-daily-review-control hidden>
         <h2>Mastery</h2>
@@ -113,7 +115,28 @@
       </section>
       <section class="editor-tools" id="editorTools" aria-label="Document formatting toolbar">
         <div class="editor-tool-row editor-tool-primary">
-          <select class="tool-format-icon" data-editor-format aria-label="Paragraph style" title="Paragraph style"><option value="p">¶</option><option value="h2">H2</option><option value="h3">H3</option><option value="blockquote">❝</option></select>
+          <select data-editor-format aria-label="Paragraph style" title="Paragraph style">
+            <option value="p">Body</option>
+            <option value="h2">H2</option>
+            <option value="h3">H3</option>
+            <option value="blockquote">Quote</option>
+            <optgroup label="Match selected text">
+              <option value="match-h2">Update H2 to match selection</option>
+              <option value="match-h3">Update H3 to match selection</option>
+            </optgroup>
+            <optgroup label="Restore defaults">
+              <option value="reset-h2">Reset H2 style</option>
+              <option value="reset-h3">Reset H3 style</option>
+            </optgroup>
+          </select>
+          <select id="editorFont" aria-label="Text font" title="Text font">
+            <option value="nunito">Nunito</option>
+            <option value="hand">Kevin Sans</option>
+            <option value="serif">Georgia</option>
+            <option value="sans">System Sans</option>
+            <option value="mono">Monospace</option>
+          </select>
+          <select id="editorSize" aria-label="Text size" title="Text size"></select>
           <button type="button" data-editor-command="undo" aria-label="Undo" title="Undo"><svg class="editor-tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 7-4 4 4 4"/><path d="M5 11h7a6 6 0 0 1 6 6"/></svg></button>
           <button type="button" data-editor-command="redo" aria-label="Redo" title="Redo"><svg class="editor-tool-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 7 4 4-4 4"/><path d="M19 11h-7a6 6 0 0 0-6 6"/></svg></button>
           <span class="tool-divider"></span>
@@ -289,18 +312,18 @@
           </div>
           <div class="settings-tab-panel" id="settingsGeneral" role="tabpanel" aria-labelledby="settingsGeneralTab">
             <section class="settings-row" aria-labelledby="appearanceHeading">
-              <div><h3 id="appearanceHeading">Appearance</h3><p>Choose the typeface used for your notes and saved documents.</p></div>
-              <div class="settings-controls" id="noteDisplaySettings">
-                <label for="noteFont">Note font</label>
-                <select id="noteFont" name="note_font">
-                  <option value="nunito">Nunito</option>
+              <div><h3 id="appearanceHeading">Appearance</h3><p>Choose the font for menus, buttons and page headings.</p></div>
+              <div class="settings-controls" id="systemDisplaySettings">
+                <label for="systemFont">System font</label>
+                <select id="systemFont" name="system_font">
                   <option value="hand">Kevin Sans</option>
+                  <option value="nunito">Nunito</option>
                   <option value="sans">System Sans</option>
                   <option value="serif">Georgia</option>
                   <option value="mono">Monospace</option>
                 </select>
-                <div class="settings-preview"><span>Font preview</span><p class="note-font-preview" data-user-content>A sentence worth keeping. <span lang="zh">一句值得记下的话。</span></p></div>
-                <p class="settings-feedback" id="noteFontStatus" role="status"></p>
+                <div class="settings-preview"><span>Font preview</span><p class="system-font-preview" data-user-content>Notebook · Documents · Flashcards</p></div>
+                <p class="settings-feedback" id="systemFontStatus" role="status"></p>
               </div>
             </section>
             <section class="settings-row" aria-labelledby="audioHeading">
@@ -619,8 +642,10 @@
         </div>
         <fieldset>
           <legend>Front</legend>
-          <textarea id="studyFront" aria-label="Word or expression" rows="1" required></textarea>
-          <textarea id="studySentence" aria-label="Original sentence and examples" rows="6" placeholder="Add a sentence or example…"></textarea>
+          <div class="study-front-input">
+            <textarea id="studyFront" aria-label="Word or expression" rows="1" required></textarea>
+            <textarea id="studySentence" aria-label="Original sentence and examples" rows="6" placeholder="Add a sentence or example…"></textarea>
+          </div>
         </fieldset>
         <label>Meaning<textarea id="meaning" rows="2"></textarea></label>
         <label>Note<textarea id="note" rows="4"></textarea></label>

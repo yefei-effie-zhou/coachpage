@@ -504,14 +504,36 @@ test('Resource settings categories keep links through editing, merging, and remo
   await expect(page.locator('.resource-card').getByRole('button', { name: 'Practice', exact: true })).toHaveCount(1);
 });
 
-test('Note font persists, scope links work, and media controls open', async ({ page }) => {
+test('header settings opens from Collections without replacing the last Notebook view', async ({ page }, info) => {
+  await openView(page, 'history');
+  const settings = page.locator('header').getByRole('button', { name: 'Settings', exact: true });
+  await expect(page.locator('.side [data-view="settings"]')).toHaveCount(0);
+  await page.locator('[data-product-view="resources"]').click();
+  await expect(page.locator('#resourcesView')).toBeVisible();
+  await settings.click();
+  await expect(page.locator('#settingsView')).toBeVisible();
+  await expect(settings).toHaveAttribute('aria-current', 'page');
+  await page.locator('.app > header').screenshot({ path: info.outputPath('header.png') });
+  await page.locator('[data-product-view="notebook"]').click();
+  await expect(page.locator('#archiveView')).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await settings.click();
+  await expect(page.locator('#settingsView')).toBeVisible();
+  await page.locator('.app > header').screenshot({ path: info.outputPath('mobile.png') });
+});
+
+test('System font persists without changing notes, and media controls open', async ({ page }, info) => {
   await openView(page, 'settings');
-  await page.locator('#noteFont').selectOption('serif');
-  await expect(page.locator('.note-font-preview')).toHaveCSS('font-family', /Georgia/);
+  const font = page.getByLabel('System font', { exact: true });
+  await expect(font).toHaveValue('hand');
+  await font.selectOption('serif');
+  await expect(page.locator('.system-font-preview')).toHaveCSS('font-family', /Georgia/);
+  await page.locator('#settingsGeneral').screenshot({ path: info.outputPath('system-font.png') });
   await page.reload();
-  await expect(page.locator('#noteFont')).toHaveValue('serif');
+  await expect(font).toHaveValue('serif');
+  await expect(page.locator('[data-view="editor"]')).toHaveCSS('font-family', /Georgia/);
   await page.locator('[data-view="editor"]').click();
-  await expect(page.locator('.tiptap')).toHaveCSS('font-family', /Georgia/);
+  await expect(page.locator('.tiptap')).toHaveCSS('font-family', /Nunito/);
   await expect(page.locator('#docTitle')).toHaveCSS('font-family', /Kevin Sans/);
   await page.locator('#openMediaBtn').click();
   await expect(page.locator('#mediaSwitcher')).toBeVisible();
@@ -582,14 +604,14 @@ test('Settings tabs, connection dialogs and preference autosave preserve the sto
   });
   await page.locator('#audioSpeed').selectOption('1.15');
   await expect(page.locator('#audioSpeedStatus')).toHaveText('Saved');
-  await page.locator('#noteFont').selectOption('serif');
-  await expect(page.locator('#noteFontStatus')).toHaveText('Saved');
+  await page.locator('#systemFont').selectOption('serif');
+  await expect(page.locator('#systemFontStatus')).toHaveText('Saved');
   await openView(page, 'editor');
   await expect(page.locator('#docTitle')).toHaveValue('Draft from another tab');
   await expect(page.getByRole('textbox', { name: 'Document editor' })).toHaveText('Latest draft.');
   await openView(page, 'settings');
   await expect(page.locator('#audioSpeed')).toHaveValue('1.15');
-  await expect(page.locator('#noteFont')).toHaveValue('serif');
+  await expect(page.locator('#systemFont')).toHaveValue('serif');
   await page.locator('#resetSpeechSpeed').click();
   await expect(page.locator('#audioSpeed')).toHaveValue('1');
   await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toHaveCount(0);
