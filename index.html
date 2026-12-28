@@ -224,13 +224,6 @@
           <div class="editor-mount" id="editorMount"></div>
           <div class="new-text-prompt" id="newTextPrompt"><strong>Start a document</strong>Write, then save selected words and sentences as cards.<br><button class="btn primary" type="button" id="newTextBtn">+ New document</button></div>
         </article>
-        <aside class="language-assistant" id="languageAssistant" aria-labelledby="languageAssistantTitle" hidden>
-          <header><div><h2 id="languageAssistantTitle">Language assistant</h2><p>Explain the selected text.</p></div><button id="closeLanguageAssistant" type="button" aria-label="Close language assistant">×</button></header>
-          <div class="assistant-selection" id="assistantSelection">Select a word or sentence in the note first.</div>
-          <div class="assistant-actions"><button class="btn primary" id="analyzeSelection" type="button">Explain selection</button><button class="btn" id="capturePhrase" type="button">Capture phrase</button></div>
-          <div class="assistant-result" id="assistantResult" role="status" aria-live="polite"><p>Translations, grammar, and usage appear here.</p></div>
-          <section class="captured-phrases"><h3>Phrases in this note</h3><div id="capturedPhraseList"><p>No phrases captured yet.</p></div></section>
-        </aside>
       </div>
       </div>
       <section class="archive-view" id="archiveView" hidden aria-label="Documents">
@@ -597,6 +590,44 @@
       </section>
     </main>
     <div class="desk-right" id="notebookRight">
+    <aside class="desk-paper study-rail" id="languageAssistant" aria-label="Language assistant" tabindex="-1" hidden>
+      <div class="study-controls">
+        <button id="explainTab" type="button">Explain</button>
+        <button id="annotationTab" type="button">Annotation</button>
+        <button id="backToExplain" type="button" hidden>‹ Back to Explain</button>
+        <button id="closeLanguageAssistant" type="button" aria-label="Close language assistant">×</button>
+      </div>
+      <div class="study-quote" id="studyQuote">
+        <strong id="assistantSelection" data-user-content></strong>
+        <button id="speakStudyText" type="button" aria-label="Read selection aloud">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/></svg>
+        </button>
+      </div>
+      <section id="explainPanel">
+        <div id="assistantResult" role="status" data-user-content></div>
+        <button id="retryExplain" type="button" hidden>Try again</button>
+        <button id="makeCard" type="button">Make card</button>
+      </section>
+      <form id="studyCardForm" hidden>
+        <h2>Make card</h2>
+        <label>Front<textarea id="studyFront" rows="2" required></textarea></label>
+        <label>Meaning<textarea id="meaning" rows="2"></textarea></label>
+        <label>Original sentence<textarea id="studySentence" rows="3"></textarea></label>
+        <label>Note<textarea id="note" rows="4"></textarea></label>
+        <div class="study-actions">
+          <button type="button" id="cancelCard">Cancel</button>
+          <button class="study-save" type="submit" id="addItem">Save card</button>
+        </div>
+      </form>
+      <form id="annotationForm" hidden>
+        <label>My note<textarea id="inlineCommentText" rows="6" maxlength="500" required placeholder="Add grammar, context, or a memory cue…"></textarea></label>
+        <div class="study-actions">
+          <button type="button" id="cancelAnnotation">Cancel</button>
+          <button class="study-save" type="submit" id="saveInlineComment">Save annotation</button>
+        </div>
+        <button id="deleteAnnotation" type="button" hidden>Delete annotation</button>
+      </form>
+    </aside>
     <aside class="desk-paper desk-outline" id="notebookOutline" hidden>
       <h2 id="notebookOutlineTitle">On this page</h2>
       <nav id="notebookOutlineLinks" aria-labelledby="notebookOutlineTitle"></nav>
@@ -635,8 +666,6 @@
   <button class="word" id="speakSelection" type="button">Read aloud</button>
   <button class="gpt" id="openLanguageAssistant" type="button">Explain</button>
   <button class="phrase" id="addInlineComment" type="button">Annotation</button>
-  <button class="phrase" id="quickCapturePhrase" type="button">Phrase</button>
-  <button class="word" id="translateBtn" type="button">Make card</button>
   <button class="cancel" id="closePop" type="button" aria-label="Close selection menu">×</button>
 </div>
 
@@ -653,14 +682,6 @@
   </form>
 </dialog>
 
-<dialog id="inlineCommentDialog">
-  <form method="dialog" class="dialog-inner">
-    <h2>Add annotation</h2>
-    <p id="inlineCommentSelection"></p>
-    <div class="field"><label for="inlineCommentText">Annotation text</label><textarea id="inlineCommentText" rows="3" maxlength="500" placeholder="Add grammar, context, or a memory cue…"></textarea></div>
-    <div class="dialog-actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary" id="saveInlineComment" value="default">Save annotation</button></div>
-  </form>
-</dialog>
 
 
 <dialog id="mobileDocumentOutline" class="desk-paper taxonomy-dialog" aria-labelledby="mobileDocumentOutlineTitle">
@@ -708,27 +729,6 @@
     </form>
     <div class="resource-config-list" id="resourceDeckSettings"></div>
   </article>
-</dialog>
-
-<!-- 添加卡片对话框 -->
-<dialog id="noteDialog">
-  <form method="dialog" class="dialog-inner">
-    <h2 id="dialogTitle">Add flashcard</h2>
-    <p id="selectedText"></p>
-    <div id="gptResult" class="review-box" hidden></div>
-    <div class="field">
-      <label for="meaning" id="meaningLabel">Chinese meaning (optional)</label>
-      <input id="meaning" name="card_meaning" placeholder="e.g. nevertheless, all in all…" autocomplete="off">
-    </div>
-    <div class="field">
-      <label for="note">Notes (optional)</label>
-      <textarea id="note" name="card_note" rows="2" autocomplete="off" placeholder="Grammar, examples, or a memory cue…"></textarea>
-    </div>
-    <div class="dialog-actions">
-      <button class="btn" value="cancel">Cancel</button>
-      <button class="btn primary" value="default" id="addItem">Add</button>
-    </div>
-  </form>
 </dialog>
 
 <!-- 复习页直接添加词卡 -->

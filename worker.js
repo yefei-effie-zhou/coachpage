@@ -198,13 +198,16 @@ async function handleTranslate(request, env, origin, allowedOrigin) {
   const requestBody = {
     model: env.DEEPSEEK_MODEL || "deepseek-v4-flash",
     thinking: { type: "disabled" },
-    // 160 tokens 对“翻译 + 整句语法”容易截断；保留足够空间并要求精炼输出。
-    max_tokens: 420,
+    max_tokens: 850,
     response_format: { type: "json_object" },
     messages: [
       {
         role: "system",
-        content: `You teach ${languageLabel} to a Chinese-speaking learner. Reply with JSON only: {\"english\":\"...\",\"chinese\":\"...\",\"grammar\":\"...\"}. Give concise English and Chinese meanings; when the source is English, make the english field a concise paraphrase. Analyze the most important grammar in the supplied full sentence and the selected text's role in it. Keep grammar under 100 Chinese characters.`,
+        content: `You teach ${languageLabel} to a Chinese-speaking learner. Reply with JSON only: {"english":"...","chinese":"...","context":"...","grammar":"...","example":"...","example_zh":"..."}.
+Give concise English and Chinese meanings; for English input, paraphrase in English.
+In context, translate the supplied full sentence into Simplified Chinese, or use an empty string if absent.
+In grammar, explain the selected text's role and key grammar in under 100 Chinese characters.
+Provide one short natural ${languageLabel} example using the expression, and its Chinese translation in example_zh.`,
       },
       { role: "user", content: `Translate this ${task}: ${text}${sentenceContext ? `\nFull sentence context: ${sentenceContext}` : ""}` },
     ],
@@ -229,7 +232,10 @@ async function handleTranslate(request, env, origin, allowedOrigin) {
         const raw = String(payload.choices?.[0]?.message?.content || "").replace(/^```json\s*|\s*```$/g, "");
         const result = JSON.parse(raw);
         if (!result.english || !result.chinese) throw new Error("missing translation fields");
-        return json({ english: result.english, chinese: result.chinese, grammar: result.grammar || "暂无额外语法说明。" }, 200, origin, allowedOrigin);
+        return json({
+          english: result.english, chinese: result.chinese, grammar: result.grammar || "暂无额外语法说明。",
+          context: result.context || "", example: result.example || "", example_zh: result.example_zh || "",
+        }, 200, origin, allowedOrigin);
       }
     } catch (error) {
       console.error("DeepSeek translation attempt failed", error);

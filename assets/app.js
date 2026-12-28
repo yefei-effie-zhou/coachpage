@@ -7,6 +7,7 @@ import { createFeedback } from './ui-feedback.js';
 import { createFloatingMediaObserver } from './media-observer.js';
 import { NotebookSync } from './sync-v2.js';
 import { createEditorAdapter } from './editor-adapter.js';
+import { createStudyRail } from './study-rail.js';
 
 mountToolbarIcons(document);
 
@@ -42,7 +43,7 @@ if (!FEATURES.conversation) {
   const $ = s => document.querySelector(s);
   const { notify, confirmAction } = createFeedback($);
   const editor = $('#editor'), editorMount = $('#editorMount'), pop = $('#selectionPop'),
-        dialog = $('#noteDialog'), reviewView = $('#reviewView'), dailyReviewView = $('#dailyReviewView');
+        reviewView = $('#reviewView'), dailyReviewView = $('#dailyReviewView');
   const siteFontScaleInput = $('#siteFontScale');
   const minSiteFontScale = Number(siteFontScaleInput.min) / 100;
   const maxSiteFontScale = Number(siteFontScaleInput.max) / 100;
@@ -186,7 +187,6 @@ if (!FEATURES.conversation) {
   state.japaneseAnalyzerOpen = state.japaneseAnalyzerOpen !== false;
   state.flashcardsCollapsed = state.flashcardsCollapsed === true;
   state.editorMode = state.editorMode === 'read' ? 'read' : 'edit';
-  state.languageAssistantOpen = false;
   let japaneseAnalysis = null;
   let selectedJapaneseTokenIndex = -1;
   let selectedArchiveId = '';
@@ -197,12 +197,15 @@ if (!FEATURES.conversation) {
     mount: editorMount,
     placeholder: () => editor.dataset.placeholder || '开始记录…',
   });
-  editorAdapter.onUpdate(() => { save(); renderCapturedPhrases(); });
+  editorAdapter.onUpdate(save);
 
   function editorHTML() { return editorAdapter.getHTML(); }
   function editorText() { return editorAdapter.getText(); }
   function editorIsEditable() { return editorAdapter.isEditable(); }
-  function setEditorContent(html = '') { editorAdapter.setContent(html); }
+  function setEditorContent(html = '') {
+    studyRail.close();
+    editorAdapter.setContent(html);
+  }
   function setEditorEditable(editable) {
     editorAdapter.setEditable(editable);
     editor.classList.toggle('is-readonly', !editable);
@@ -220,23 +223,6 @@ if (!FEATURES.conversation) {
     $('#editorReadMode').hidden = !canEdit || reading;
     $('#docTitle').readOnly = reading;
     setSaveModeUI();
-  }
-
-  function applyLanguageAssistantState() {
-    const open = state.languageAssistantOpen === true;
-    if ($('#languageAssistant')) $('#languageAssistant').hidden = !open;
-    $('#editorStage')?.classList.toggle('assistant-open', open);
-  }
-
-  function renderCapturedPhrases() {
-    const phrases = [...new Set([...editor.querySelectorAll('[data-phrase]')]
-      .map(node => node.getAttribute('data-phrase') || node.textContent.trim())
-      .filter(Boolean))];
-    const target = $('#capturedPhraseList');
-    if (!target) return;
-    target.innerHTML = phrases.length
-      ? phrases.map(phrase => `<button type="button" data-captured-phrase="${esc(phrase)}">${esc(phrase)}</button>`).join('')
-      : '<p>还没有提取词伙。</p>';
   }
 
   // ── 工具函数 ─────────────────────────────────────
@@ -1333,7 +1319,6 @@ if (!FEATURES.conversation) {
     renderVideo();
     renderAudio();
     applyEditorMode();
-    renderCapturedPhrases();
   }
 
   function startNewText() {
@@ -1358,7 +1343,6 @@ if (!FEATURES.conversation) {
     renderVideo();
     renderAudio();
     applyEditorMode();
-    renderCapturedPhrases();
     editorAdapter.focus('start');
   }
 
@@ -2195,7 +2179,6 @@ if (!FEATURES.conversation) {
     renderAudio();
     state.editorMode = 'edit';
     applyEditorMode();
-    renderCapturedPhrases();
     if (state.audioUrl) {
       $('#mediaSwitcher').hidden = false;
       $('#showVideoMedia').classList.remove('active');
@@ -2408,6 +2391,7 @@ if (!FEATURES.conversation) {
 
   document.querySelectorAll('[data-language]').forEach(input => {
     input.onchange = () => {
+      studyRail.close();
       state.currentLanguage = input.dataset.language;
       state.cardLanguage = state.currentLanguage;
       applyLanguageUI();
@@ -2437,8 +2421,6 @@ if (!FEATURES.conversation) {
     const selection = getSelection();
     if (selection?.rangeCount && editor.contains(selection.anchorNode)) {
       editorAdapter.rememberDOMSelection(selection);
-      const selected = selection.toString().trim();
-      if (selected && $('#assistantSelection')) $('#assistantSelection').textContent = selected;
     }
   });
 
@@ -2455,7 +2437,6 @@ if (!FEATURES.conversation) {
   }
   $('#editorModeToggle').onclick = () => switchEditorMode('edit');
   $('#editorReadMode').onclick = () => switchEditorMode('read');
-  $('#closeLanguageAssistant').onclick = () => { state.languageAssistantOpen = false; applyLanguageAssistantState(); save(); };
 
   function runEditorCommand(command, value = null) {
     if (!editorIsEditable()) { notify('请先新建或打开一篇文本。'); return; }
@@ -2552,20 +2533,33 @@ if (!FEATURES.conversation) {
   // ── 选中弹出菜单 ──────────────────────────────────
   function showPop() {
     const sel = getSelection();
-    if (!sel || sel.isCollapsed || !editor.contains(sel.anchorNode)) return;
+    if (!sel || sel.isCollapsed || !sel.toString().trim() || !editorMount.contains(sel.anchorNode) || !editorMount.contains(sel.focusNode)) {
+      pop.style.display = 'none';
+      return;
+    }
     range = sel.getRangeAt(0).cloneRange();
-    editorAdapter.rememberDOMSelection(sel);
-    if ($('#assistantSelection')) $('#assistantSelection').textContent = sel.toString().trim();
+    const positions = editorAdapter.rememberDOMSelection(sel);
+    if (!positions) return;
+    studyRail.capture(positions, range);
     const r = range.getBoundingClientRect();
     $('#addJapaneseReading').hidden = state.currentLanguage !== 'ja';
     pop.style.display = 'flex';
-    pop.style.left = Math.min(innerWidth - 230, Math.max(8, r.left + r.width / 2 - 90)) + 'px';
-    pop.style.top = Math.max(8, r.top - 46) + 'px';
+    const zoom = Number(document.body.style.zoom) || 1;
+    pop.style.maxWidth = `${(innerWidth - 16) / zoom}px`;
+    const { width, height } = pop.getBoundingClientRect();
+    const x = Math.max(8, Math.min(innerWidth - width - 8, r.left + (r.width - width) / 2));
+    const y = r.top > height + 12 ? r.top - height - 8 : Math.max(8, Math.min(r.bottom + 8, innerHeight - height - 8));
+    pop.style.left = `${x / zoom}px`;
+    pop.style.top = `${y / zoom}px`;
   }
 
   function closePop() { pop.style.display = 'none'; getSelection().removeAllRanges(); }
 
   editor.addEventListener('mouseup', () => setTimeout(showPop, 0));
+  editor.addEventListener('touchend', () => setTimeout(showPop, 100));
+  document.addEventListener('pointerdown', event => {
+    if (!pop.contains(event.target)) pop.style.display = 'none';
+  });
   editor.addEventListener('keyup', e => {
     if (e.key === 'Shift' || e.key.startsWith('Arrow')) setTimeout(showPop, 0);
     save();
@@ -2762,109 +2756,12 @@ if (!FEATURES.conversation) {
     $('#gptDialog').close();
   };
 
-  // ── GPT 翻译 ──────────────────────────────────────
-  $('#translateBtn').onclick = async () => {
-    const text = range?.toString().trim();
-    if (!text) return;
-    if (!proxyUrl) { $('#proxyUrl').value = ''; $('#gptDialog').showModal(); return; }
-    pop.style.display = 'none';
-    $('#dialogTitle').textContent = 'GPT 正在翻译';
-    $('#selectedText').textContent = '「' + text + '」';
-    $('#gptResult').hidden = false;
-    $('#gptResult').innerHTML = '<strong>正在生成双语释义与语法分析…</strong><p>请稍候</p>';
-    const prefersEnglishMeaning = state.currentLanguage === 'nl';
-    $('#meaningLabel').textContent = prefersEnglishMeaning ? '英语释义（可选）' : '中文释义（可选）';
-    $('#meaning').placeholder = prefersEnglishMeaning ? '优先保存英语释义…' : '优先保存中文释义…';
-    $('#meaning').value = '';
-    $('#note').value = '';
-    dialog.showModal();
-
-    try {
-      const mode = /\s/.test(text) ? 'phrase' : 'word';
-      const res = await fetch(apiRequestUrl(proxyUrl), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          text,
-          sentence: sentenceForRange(range),
-          mode,
-          source_language: state.currentLanguage === 'ja' ? 'Japanese' : state.currentLanguage === 'en' ? 'English' : 'Dutch',
-          target_languages: ['English', 'Chinese'],
-          instruction: `Translate the selected ${state.currentLanguage === 'ja' ? 'Japanese' : state.currentLanguage === 'en' ? 'English' : 'Dutch'} text. Analyze the key grammar of its full sentence context in Chinese, and explain the selected text's role in that sentence.`,
-          language: state.currentLanguage,
-        })
-      });
-      if (!res.ok) {
-        const detail = await res.json().catch(() => ({}));
-        throw new Error(detail.error || ('Translation service returned HTTP ' + res.status));
-      }
-      const data = await res.json();
-      let translated = data;
-      if (typeof data.output_text === 'string') {
-        translated = JSON.parse(data.output_text.replace(/^```json\s*|\s*```$/g, ''));
-      }
-      const english = translated.english || translated.en || '';
-      const chinese = translated.chinese || translated.zh || '';
-      const grammar = translated.grammar || translated.grammar_analysis || '';
-      if (!english && !chinese) throw new Error('No usable translation was returned');
-      $('#dialogTitle').textContent = 'GPT 翻译与语法';
-      $('#gptResult').innerHTML =
-        '<strong>English</strong><p data-user-content>' + esc(english || 'Unavailable') + '</p>' +
-        '<strong>Chinese</strong><p data-user-content>' + esc(chinese || 'Unavailable') + '</p>' +
-        '<strong>Grammar notes</strong><p data-user-content>' + esc(grammar || 'No additional grammar notes.') + '</p>';
-      $('#meaning').value = prefersEnglishMeaning ? (english || chinese) : (chinese || english);
-      $('#note').value = [
-        prefersEnglishMeaning ? (chinese && ('Chinese: ' + chinese)) : (english && ('English: ' + english)),
-        grammar && ('Grammar: ' + grammar)
-      ].filter(Boolean).join('\n');
-    } catch (err) {
-      $('#dialogTitle').textContent = 'GPT 翻译未完成';
-      $('#gptResult').innerHTML =
-        '<strong>Translation incomplete</strong><p>' + esc(englishErrorMessage(err.message, 'The translation service could not complete the request.')) + ' Try again later.</p>';
-    }
-  };
-
-  // ── 添加卡片（含云端同步）──────────────────────────
-  $('#addItem').onclick = async e => {
-    e.preventDefault();
-    if (!range) return;
-    const text = range.toString().trim();
-    if (!text) return;
-
-    const sentence = sentenceForRange(range);
-    const id = crypto.randomUUID();
-    const card = {
-      id,
-      text,
-      sentence,
-      meaning: $('#meaning').value.trim(),
-      note: $('#note').value.trim(),
-      level: 0,
-      language: state.currentLanguage,
-      next_review: new Date().toISOString(),
-      created_at: new Date().toISOString(),
-    };
-
-    if (!await pushCardToCloud(card)) return;
-    // 词卡持久化后才修改正文高亮及关闭输入。
-    const span = document.createElement('span');
-    span.className = 'hl-phrase';
-    span.dataset.item = id;
-    try {
-      range.surroundContents(span);
-      span.textContent = text;
-    } catch {
-      const fragment = range.extractContents();
-      span.append(fragment);
-      range.insertNode(span);
-    }
-
-    save();
-    render();
-    dialog.close();
-  };
-
+  const studyRail = createStudyRail({
+    editor: editorAdapter.instance, pop, sentenceForRange, speakSentence, notify,
+    language: () => state.currentLanguage,
+    endpoint: () => proxyUrl ? apiRequestUrl(proxyUrl) : '',
+    saveCard: pushCardToCloud, render,
+  });
   // ── Collection：朗读句子与删除卡片 ─────────────────
   $('#collectionList').onclick = async e => {
     const speakButton = e.target.closest('[data-speak]');
@@ -6608,6 +6505,7 @@ if (!FEATURES.conversation) {
   });
 
   async function activateView(view, navigationButton = null, { updateUrl = true, replaceUrl = false } = {}) {
+      if (view !== 'editor') studyRail.close();
       if (!validViews.has(view)) view = 'editor';
       if (view !== 'resources') resetCollectionMode();
       const isResource = view === 'resources' || view === 'resource-settings';
@@ -6841,8 +6739,6 @@ if (!FEATURES.conversation) {
   applyLanguageUI();
   renderEditorTools();
   applyEditorMode();
-  applyLanguageAssistantState();
-  renderCapturedPhrases();
   setSaveModeUI();
   save();
   render();
