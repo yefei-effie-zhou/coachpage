@@ -91,7 +91,15 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     $('speakStudyText').hidden = !explain;
     rail.scrollTop = 0;
     if (compact.matches) rail.scrollIntoView({ block: 'start' });
-    (card ? $('studyFront') : explain ? rail : comment).focus({ preventScroll: true });
+    (card ? $('studyFront') : explain || !$('savedAnnotation').hidden ? rail : comment).focus({ preventScroll: true });
+  }
+
+  function showAnnotation(reading) {
+    $('savedAnnotation').hidden = $('editAnnotation').hidden = !reading;
+    $('savedAnnotation').textContent = reading ? comment.value : '';
+    comment.closest('label').hidden = $('cancelAnnotation').hidden = $('saveInlineComment').hidden = reading;
+    $('deleteAnnotation').hidden = !current.editingComment;
+    $('saveInlineComment').disabled = !comment.value.trim();
   }
 
   function open(selection, name) {
@@ -111,8 +119,7 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     $('studySentence').value = sentence === text ? '' : sentence;
     $('meaning').value = $('note').value = '';
     comment.value = note?.attrs.comment || '';
-    $('deleteAnnotation').hidden = !note;
-    $('saveInlineComment').disabled = !comment.value.trim();
+    showAnnotation(false);
     $('addItem').disabled = false;
     if (name === 'explain') explain();
     else mode(name);
@@ -245,8 +252,16 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     if (value) tr.addMark(target.from, target.to, type.create({ comment: value }));
     if (!tr.docChanged) return notify('Select text that supports annotations.', 'error');
     editor.view.dispatch(tr);
-    dismiss();
+    if (!value) return dismiss();
+    current.editingComment = true;
+    comment.value = value;
+    showAnnotation(true);
+    mode('annotation');
   }
+  $('editAnnotation').onclick = () => {
+    showAnnotation(false);
+    comment.focus();
+  };
   comment.oninput = () => { $('saveInlineComment').disabled = !comment.value.trim(); };
   $('annotationForm').onsubmit = event => {
     event.preventDefault();

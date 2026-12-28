@@ -49,6 +49,10 @@ test('Explain, edit and save a card in the side rail without losing an annotatio
   await note.fill('My grammar note');
   await page.screenshot({ path: info.outputPath('annotation.png') });
   await page.locator('#saveInlineComment').click();
+  await expect(page.locator('#savedAnnotation')).toBeVisible();
+  await expect(page.locator('#savedAnnotation')).toHaveText('My grammar note');
+  await expect(page.locator('#assistantSelection')).toHaveText('had zin in');
+  await page.locator('#closeLanguageAssistant').click();
   const mark = page.locator('#editor [data-comment]');
   await expect(mark).toHaveText('had zin in');
   expect(requests).toBe(0);
@@ -88,7 +92,12 @@ test('Explain, edit and save a card in the side rail without losing an annotatio
   await note.fill('New note');
   await page.locator('#saveInlineComment').click();
   await expect(mark).toHaveAttribute('data-comment', 'New note');
-  await mark.click({ position: { x: 5, y: 6 } });
+  await expect(page.locator('#savedAnnotation')).toHaveText('New note');
+  await page.locator('#editAnnotation').click();
+  await note.fill('过去式：had zin in\n想要，想来点……');
+  await page.locator('#saveInlineComment').click();
+  await expect(page.locator('#savedAnnotation')).toBeVisible();
+  await page.locator('#languageAssistant').screenshot({ path: info.outputPath('saved-note.png') });
   await page.locator('#deleteAnnotation').click();
   await expect(mark).toHaveCount(0);
   await expect(page.locator('#editor [data-item]')).toHaveText('had zin in');

@@ -104,7 +104,9 @@
 .study-actions .study-save { background: #1a4947; color: white; padding: 9px 14px; }
 .study-actions .study-save:hover { background: #103b39; }
 #makeCard:enabled:hover { filter: brightness(.96); }
-#deleteAnnotation { color: #963a2c; justify-self: start; }
+#savedAnnotation { margin: 0; white-space: pre-wrap; line-height: 1.65; }
+#deleteAnnotation { color: #963a2c; margin-right: auto; }
+#editAnnotation { background: #cfe8ef; padding-inline: 16px; }
 #retryExplain { text-decoration: underline; }
 ::highlight(study-selection) { background: #b9deefa8; }
 #selectionPop { z-index: 200; }

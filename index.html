@@ -630,12 +630,14 @@
         </div>
       </form>
       <form id="annotationForm" hidden>
+        <p id="savedAnnotation" role="status" data-user-content hidden></p>
         <label>My note<textarea id="inlineCommentText" rows="6" maxlength="500" required placeholder="Add grammar, context, or a memory cue…"></textarea></label>
         <div class="study-actions">
+          <button id="deleteAnnotation" type="button" hidden>Delete annotation</button>
+          <button id="editAnnotation" type="button" hidden>Edit</button>
           <button type="button" id="cancelAnnotation">Cancel</button>
           <button class="study-save" type="submit" id="saveInlineComment">Save annotation</button>
         </div>
-        <button id="deleteAnnotation" type="button" hidden>Delete annotation</button>
       </form>
     </aside>
     <aside class="desk-paper desk-outline" id="notebookOutline" hidden>
