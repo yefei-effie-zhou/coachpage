@@ -33,22 +33,6 @@ const JapaneseReading = Mark.create({
   renderHTML({ HTMLAttributes }) { return ['span', mergeAttributes(HTMLAttributes, { class: 'ja-reading' }), 0] },
 })
 
-const InlineComment = Mark.create({
-  name: 'inlineComment',
-  inclusive: false,
-  addAttributes() {
-    return { comment: { default: '', parseHTML: element => element.getAttribute('data-comment') || '' } }
-  },
-  parseHTML() { return [{ tag: 'span[data-comment]' }] },
-  renderHTML({ HTMLAttributes }) {
-    return ['span', mergeAttributes(HTMLAttributes, {
-      class: 'inline-comment',
-      title: HTMLAttributes.comment || '',
-      'data-comment': HTMLAttributes.comment || '',
-    }), 0]
-  },
-})
-
 const PhraseCapture = Mark.create({
   name: 'phraseCapture',
   inclusive: false,
@@ -115,7 +99,6 @@ export function createEditorAdapter({ host, mount, placeholder }) {
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
       Annotation,
       JapaneseReading,
-      InlineComment,
       PhraseCapture,
       JapaneseRuby,
       Indent,
@@ -254,10 +237,6 @@ export function createEditorAdapter({ host, mount, placeholder }) {
           .forEach(mark => { transaction = transaction.removeMark(position, position + node.nodeSize, mark) })
       })
       if (transaction.docChanged) instance.view.dispatch(transaction)
-    },
-    addInlineComment(comment) {
-      if (!savedSelection || !String(comment || '').trim()) return false
-      return chainAtSavedSelection().setMark('inlineComment', { comment: String(comment).trim() }).run()
     },
     addPhraseCapture() {
       const phrase = this.getSelectionText()

@@ -232,7 +232,6 @@
     #capturedPhraseList button{border:1px solid var(--line);border-radius:7px;padding:5px 8px;background:var(--panel);color:var(--ink);font-size:12px}
     .reading-mode{font-size:19px;line-height:2.05}
     .reading-mode .tiptap{max-width:72ch;margin-inline:auto;cursor:text}
-    .inline-comment{background:linear-gradient(transparent 72%,color-mix(in srgb,var(--accent) 32%,transparent) 72%);text-decoration:underline;text-decoration-style:dotted;text-decoration-color:var(--accent);text-underline-offset:4px}
     .saved-phrase{border-bottom:2px solid color-mix(in srgb,var(--accent) 58%,transparent)}
     ruby[data-reading]{ruby-position:over}
     ruby[data-reading] rt{font-family:var(--font-ui);font-size:.55em;color:var(--accent)}

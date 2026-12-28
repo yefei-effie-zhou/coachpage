@@ -1,4 +1,3 @@
-import { getMarkRange } from '@tiptap/core';
 import './study-rail.css';
 
 async function translate(url, { text, sentence, language }, signal) {
@@ -32,7 +31,6 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
   const $ = id => document.getElementById(id);
   const rail = $('languageAssistant');
   const result = $('assistantResult');
-  const comment = $('inlineCommentText');
   const compact = matchMedia('(max-width: 1080px)');
   let pending, current;
 
@@ -81,36 +79,18 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
 
   function mode(name) {
     const card = name === 'card';
-    const explain = name === 'explain';
-    $('explainTab').hidden = $('annotationTab').hidden = $('studyQuote').hidden = card;
+    $('explainHeading').hidden = $('studyQuote').hidden = $('explainPanel').hidden = card;
     $('backToExplain').hidden = $('studyCardForm').hidden = !card;
-    $('annotationForm').hidden = name !== 'annotation';
-    $('explainPanel').hidden = !explain;
-    $('explainTab').setAttribute('aria-pressed', String(explain));
-    $('annotationTab').setAttribute('aria-pressed', String(name === 'annotation'));
-    $('speakStudyText').hidden = !explain;
     rail.scrollTop = 0;
     if (compact.matches) rail.scrollIntoView({ block: 'start' });
-    (card ? $('studyFront') : explain || !$('savedAnnotation').hidden ? rail : comment).focus({ preventScroll: true });
+    (card ? $('studyFront') : rail).focus({ preventScroll: true });
   }
 
-  function showAnnotation(reading) {
-    $('savedAnnotation').hidden = $('editAnnotation').hidden = !reading;
-    $('savedAnnotation').textContent = reading ? comment.value : '';
-    comment.closest('label').hidden = $('cancelAnnotation').hidden = $('saveInlineComment').hidden = reading;
-    $('deleteAnnotation').hidden = !current.editingComment;
-    $('saveInlineComment').disabled = !comment.value.trim();
-  }
-
-  function open(selection, name) {
+  function open(selection) {
     if (!selection || current?.saving) return;
     close();
     const { from, to, text, sentence } = selection;
-    const doc = editor.state.doc;
-    const existing = getMarkRange(doc.resolve(from), editor.schema.marks.inlineComment);
-    const note = existing && existing.to >= to
-      ? doc.resolve(from).nodeAfter?.marks.find(mark => mark.type.name === 'inlineComment') : null;
-    current = { ...selection, original: doc.textBetween(from, to), editingComment: !!note };
+    current = { ...selection, original: editor.state.doc.textBetween(from, to) };
     getSelection().removeAllRanges();
     if (CSS.highlights) CSS.highlights.set('study-selection', new Highlight(domRange(current)));
     rail.hidden = false;
@@ -118,11 +98,8 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     $('studyLanguage').value = selection.language;
     $('studySentence').value = sentence === text ? '' : sentence;
     $('meaning').value = $('note').value = '';
-    comment.value = note?.attrs.comment || '';
-    showAnnotation(false);
     $('addItem').disabled = false;
-    if (name === 'explain') explain();
-    else mode(name);
+    explain();
   }
 
   function showResult({ english, chinese, context, grammar, examples }) {
@@ -199,11 +176,9 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     }
   }
 
-  $('openLanguageAssistant').onclick = () => open(pending, 'explain');
-  $('addInlineComment').onclick = () => open(pending, 'annotation');
-  $('closeLanguageAssistant').onclick = $('cancelAnnotation').onclick = dismiss;
-  $('explainTab').onclick = $('backToExplain').onclick = $('cancelCard').onclick = explain;
-  $('annotationTab').onclick = () => mode('annotation');
+  $('openLanguageAssistant').onclick = () => open(pending);
+  $('closeLanguageAssistant').onclick = dismiss;
+  $('backToExplain').onclick = $('cancelCard').onclick = explain;
   $('retryExplain').onclick = () => { current.request = null; explain(); };
   $('makeCard').onclick = () => mode('card');
   $('speakStudyText').onclick = event => speakSentence(current.text, event.currentTarget, current.language);
@@ -236,46 +211,5 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     notify('Card saved.');
   };
 
-  function changeComment(value) {
-    const { from, to } = current;
-    const type = editor.schema.marks.inlineComment;
-    const doc = editor.state.doc;
-    const existing = getMarkRange(doc.resolve(from), type);
-    if (current.editingComment && (!existing || existing.to < to)) {
-      return notify('The annotation changed. Select it again.', 'error');
-    }
-    if (!current.editingComment && doc.rangeHasMark(from, to, type)) {
-      return notify('Select a single annotation to edit, or text without annotations.', 'error');
-    }
-    const target = current.editingComment ? existing : current;
-    const tr = editor.state.tr.removeMark(target.from, target.to, type);
-    if (value) tr.addMark(target.from, target.to, type.create({ comment: value }));
-    if (!tr.docChanged) return notify('Select text that supports annotations.', 'error');
-    editor.view.dispatch(tr);
-    if (!value) return dismiss();
-    current.editingComment = true;
-    comment.value = value;
-    showAnnotation(true);
-    mode('annotation');
-  }
-  $('editAnnotation').onclick = () => {
-    showAnnotation(false);
-    comment.focus();
-  };
-  comment.oninput = () => { $('saveInlineComment').disabled = !comment.value.trim(); };
-  $('annotationForm').onsubmit = event => {
-    event.preventDefault();
-    if (comment.value.trim()) changeComment(comment.value.trim());
-  };
-  $('deleteAnnotation').onclick = () => changeComment('');
-  editor.view.dom.addEventListener('click', event => {
-    const mark = event.target.closest('[data-comment]');
-    if (!mark || !getSelection()?.isCollapsed) return;
-    const pos = editor.view.posAtDOM(mark, 0);
-    const span = getMarkRange(editor.state.doc.resolve(pos), editor.schema.marks.inlineComment);
-    if (!span) return;
-    capture(span, domRange(span));
-    open(pending, 'annotation');
-  });
   return { capture, close };
 }

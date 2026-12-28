@@ -592,8 +592,7 @@
     <div class="desk-right" id="notebookRight">
     <aside class="desk-paper study-rail" id="languageAssistant" aria-label="Language assistant" tabindex="-1" hidden>
       <div class="study-controls">
-        <button id="explainTab" type="button">Explain</button>
-        <button id="annotationTab" type="button">Annotation</button>
+        <span id="explainHeading">Explain</span>
         <button id="backToExplain" type="button" hidden>‹ Back to Explain</button>
         <button id="closeLanguageAssistant" type="button" aria-label="Close language assistant">×</button>
       </div>
@@ -627,16 +626,6 @@
         <div class="study-actions">
           <button type="button" id="cancelCard">Cancel</button>
           <button class="study-save" type="submit" id="addItem">Save card</button>
-        </div>
-      </form>
-      <form id="annotationForm" hidden>
-        <p id="savedAnnotation" role="status" data-user-content hidden></p>
-        <label>My note<textarea id="inlineCommentText" rows="6" maxlength="500" required placeholder="Add grammar, context, or a memory cue…"></textarea></label>
-        <div class="study-actions">
-          <button id="deleteAnnotation" type="button" hidden>Delete annotation</button>
-          <button id="editAnnotation" type="button" hidden>Edit</button>
-          <button type="button" id="cancelAnnotation">Cancel</button>
-          <button class="study-save" type="submit" id="saveInlineComment">Save annotation</button>
         </div>
       </form>
     </aside>
@@ -677,7 +666,6 @@
   <button class="word" id="addJapaneseReading" type="button" hidden>+ Add reading</button>
   <button class="word" id="speakSelection" type="button">Read aloud</button>
   <button class="gpt" id="openLanguageAssistant" type="button">Explain</button>
-  <button class="phrase" id="addInlineComment" type="button">Annotation</button>
   <button class="cancel" id="closePop" type="button" aria-label="Close selection menu">×</button>
 </div>
 
