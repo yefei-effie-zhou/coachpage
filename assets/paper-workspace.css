@@ -131,6 +131,7 @@ body:is([data-active-view="resources"], [data-active-view="resource-settings"]) 
 .app .editor-mount { min-width: 0; overflow-wrap: anywhere; }
 .app .editor, .app .archive-transcript, .app .context-passage p,
 #workspace #editorMount { font-family: var(--raven-content-font) !important; }
+:root[data-system-font="rounded"] { --desk-type: ui-rounded, "Avenir Next", system-ui, sans-serif; }
 :root[data-system-font="nunito"] { --desk-type: var(--raven-content-font); }
 :root[data-system-font="sans"] { --desk-type: system-ui, "PingFang SC", "Hiragino Sans", sans-serif; }
 :root[data-system-font="serif"] { --desk-type: Georgia, "Songti SC", "Hiragino Mincho ProN", serif; }

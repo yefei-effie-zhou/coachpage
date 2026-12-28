@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../worker.js';
+import { schedulePractice } from '../assets/review-scheduler.js';
 import { buildMigrationModel, renderBackfillSql } from '../scripts/lib/collections-migration.mjs';
 import {
   COLLECTIONS_JSON_BIND_LIMIT,
@@ -256,6 +257,55 @@ test('Collections conflicts preserve an explicit null current object', async () 
   assert.equal(result.payload.code, 'revision_conflict');
   assert.ok(Object.hasOwn(result.payload, 'current'));
   assert.equal(result.payload.current, null);
+});
+
+test('practice checkpoints reject stale writes and keep completion after a retry', async () => {
+  const path = '/api/practice/progress';
+  const { payload: { epoch } } = await call('/api/sync/state');
+  const send = body => call(path, { method: 'POST', body });
+  assert.equal((await call(path, { assertion: '' })).response.status, 401);
+  assert.deepEqual((await call(path)).payload, { epoch, version: null, checkpoint: null });
+  const checkpoint = {
+    id: crypto.randomUUID(), language: 'nl', kind: 'fresh', exercise: 'daily',
+    count: 1, index: 1, total: 2, missed: [], answer: null,
+    queue: [{ id: 'abc', reviewed: null, steps: ['spell'], failedSteps: ['recall'], wrong: 1 }],
+  };
+  const start = { epoch, base: null, version: crypto.randomUUID(), checkpoint };
+  assert.equal((await send({ ...start, checkpoint: { ...checkpoint, index: 5 } })).response.status, 400);
+  assert.equal((await send(start)).response.status, 200);
+  assert.deepEqual((await call(path)).payload.checkpoint, checkpoint);
+  const finish = { ...start, base: start.version, version: crypto.randomUUID(), checkpoint: null };
+  assert.equal((await send(finish)).response.status, 200);
+  assert.equal((await send(finish)).response.status, 200);
+  assert.equal((await send(start)).response.status, 409);
+  assert.equal((await call(path)).payload.checkpoint, null);
+});
+
+test('card sync retains FSRS memory on edits and rejects invalid memory', async () => {
+  const { payload: { epoch } } = await call('/api/sync/state');
+  const id = 'practice-card';
+  const get = async () => (await call('/api/sync/state')).payload.objects.find(o => o.id === id);
+  const write = (patch, baseRevision = 0) => call('/api/sync/operations', {
+    method: 'POST', body: { protocol: 2, epoch, opId: crypto.randomUUID(), entity: 'card', id,
+      kind: baseRevision ? 'patch' : 'create', baseRevision, patch },
+  });
+  const translations = [{ text: 'Mag ik de rekening?', zh: '可以给我账单吗？' }];
+  const created = await write({ text: 'rekening', sentence: translations[0].text, translations });
+  assert.equal(created.response.status, 200, JSON.stringify(created.payload));
+  const onboarding = schedulePractice({}, 1, 'fresh');
+  await write(onboarding, (await get()).revision);
+  assert.equal((await get()).data.fsrs.warmup, 1);
+  const schedule = schedulePractice(onboarding, 1, 'due', new Date(onboarding.next_review), { reinforce: false });
+  const reviewed = await write(schedule, (await get()).revision);
+  assert.equal(reviewed.response.status, 200, JSON.stringify(reviewed.payload));
+  assert.equal((await write({ meaning: 'bill' }, (await get()).revision)).response.status, 200);
+  const stored = await get();
+  assert.deepEqual(stored.data.fsrs, schedule.fsrs);
+  assert.deepEqual(stored.data.translations, translations);
+  assert.equal(stored.data.next_review, schedule.next_review);
+  const bad = await write({ fsrs: { ...schedule.fsrs, difficulty: 12 } }, stored.revision);
+  assert.equal(bad.response.status, 400);
+  assert.deepEqual((await get()).data.fsrs, schedule.fsrs);
 });
 
 test('raw migration snapshots preserve stored JSON while normal state projects display language', async () => {

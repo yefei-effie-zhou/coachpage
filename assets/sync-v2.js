@@ -354,7 +354,7 @@ function candidateSubmission(entity, data) {
   const values = clean(entity, source);
   if (typeof source.created_at === 'string') values.created_at = source.created_at;
   const fields = {
-    card: ['text', 'sentence', 'meaning', 'note', 'level', 'next_review', 'language', 'created_at'],
+    card: ['text', 'sentence', 'translations', 'meaning', 'note', 'level', 'next_review', 'fsrs', 'language', 'created_at'],
     document: ['document_date', 'title', 'html', 'video_url', 'audio_url', 'annotations', 'language', 'created_at'],
     resource: ['name', 'url', 'type', 'language_id', 'legacy_language', 'topic', 'description', 'emoji', 'tag_ids', 'deck_ids', 'status', 'completed_at', 'rating', 'murmurs', 'paper_style', 'created_at'],
   };

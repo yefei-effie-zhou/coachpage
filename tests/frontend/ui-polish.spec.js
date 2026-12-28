@@ -146,8 +146,8 @@ test('Notebook rail stays fixed and editor and reader outlines follow real headi
   await page.goto('/?view=editor');
   await expect(page.locator('#notebookOutline')).toBeHidden();
   const width = (await sidebar.boundingBox()).width;
-  for (const [view, filename] of [['editor', 'sidebar-editor'], ['history', 'sidebar-documents'], ['cards', 'sidebar-flashcards'], ['settings', '']]) {
-    await page.locator('.nav [data-view="' + view + '"]').click();
+  for (const [view, filename] of [['editor', 'sidebar-editor'], ['history', 'sidebar-documents'], ['cards', 'sidebar-flashcards'], ['practice', 'sidebar-practice'], ['settings', '']]) {
+    await page.locator('[data-view="' + view + '"]').click();
     expect((await sidebar.boundingBox()).width).toBeCloseTo(width, 0);
     if (filename) await screenshot(page, info, filename);
   }

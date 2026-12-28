@@ -522,6 +522,19 @@ test('header settings opens from Collections without replacing the last Notebook
   await page.locator('.app > header').screenshot({ path: info.outputPath('mobile.png') });
 });
 
+test('System Rounded persists for the interface without overriding notes', async ({ page }, info) => {
+  await openView(page, 'settings');
+  const font = page.getByLabel('System font', { exact: true });
+  await font.selectOption({ label: 'System Rounded' });
+  await expect(page.locator('.system-font-preview')).toHaveCSS('font-family', /^ui-rounded,/);
+  await page.reload();
+  await expect(font).toHaveValue('rounded');
+  await expect(page.locator('[data-view="editor"]')).toHaveCSS('font-family', /^ui-rounded,/);
+  await page.locator('#settingsView').screenshot({ path: info.outputPath('rounded.png') });
+  await page.locator('[data-view="editor"]').click();
+  await expect(page.locator('.tiptap')).toHaveCSS('font-family', /Nunito/);
+});
+
 test('System font persists without changing notes, and media controls open', async ({ page }, info) => {
   await openView(page, 'settings');
   const font = page.getByLabel('System font', { exact: true });

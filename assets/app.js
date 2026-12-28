@@ -8,7 +8,12 @@ import { createFloatingMediaObserver } from './media-observer.js';
 import { NotebookSync } from './sync-v2.js';
 import { createEditorAdapter } from './editor-adapter.js';
 import { createStudyRail } from './study-rail.js';
+import { cardSentences, sentenceEditor } from './card-sentences.js';
 import { setupHeadingTools, applyHeadingStyles, parseHeadingStyles } from './heading-styles.js';
+import { createPractice } from './practice.js';
+import { createPracticeProgress } from './practice-progress.js';
+import { schedulePractice } from './review-scheduler.js';
+import './practice.css';
 
 mountToolbarIcons(document);
 
@@ -19,7 +24,7 @@ const LEGACY_DEFAULT_DOCUMENT_TITLES = new Set([
   '荷兰语文本', '日语文本', '英语文本', '未命名文本',
   '荷兰语 transcript', '日语 transcript', '英语 transcript', 'Dutch document',
 ]);
-const NOTEBOOK_VIEWS = ['editor', 'history', 'cards'];
+const NOTEBOOK_VIEWS = ['editor', 'history', 'cards', 'practice'];
 if (FEATURES.dailyReview) NOTEBOOK_VIEWS.push('daily-review');
 if (FEATURES.conversation) NOTEBOOK_VIEWS.push('conversation');
 function notebookViewFallback(view) {
@@ -98,6 +103,7 @@ if (!FEATURES.conversation) {
   if (!localStorage.getItem(migrationKey)) localStorage.setItem(migrationKey, JSON.stringify(migration));
   const legacyState = JSON.parse(migration.raw || 'null');
   let engine = null, collectionsEngine = null, collectionsRecoveryEngine = null;
+  let practiceProgress;
   let syncInitialized = false, syncBusy = false, networkGeneration = 0;
   let projectionRenderTimer = 0, flushTimer = 0, syncPanelBusy = false;
   let lastSyncAttempt = 0, syncFailure = '', flushAfterSync = false, syncFlight = null, syncRunId = 0;
@@ -260,7 +266,7 @@ if (!FEATURES.conversation) {
     '更多工具':'More tools','添加链接':'Add link','章节标题':'Section heading','小标题':'Subheading','专业引用':'Professional quote','代码块':'Code block','分隔线':'Divider','2 × 2 表格':'2 × 2 table','上标':'Superscript','下标':'Subscript','清除格式':'Clear formatting',
     '粘贴链接后即可在此播放':'Paste a link to play it here','播放视频':'Play video','从笔记识别':'Find in note','删除':'Delete','在 YouTube 中打开':'Open on YouTube',
     '嵌入音频':'Embed audio','网络链接会随全文保存；本地文件仅供当前页面预览。':'Web links are saved with the document; local files are preview-only.','嵌入链接':'Embed link','上传音频文件':'Upload audio','还没有音频。可使用公开音频直链，或选择本地文件立即播放。':'No audio yet. Use a public audio link or upload a file.','在新窗口打开音频':'Open audio in a new window','NHK 原网页播放':'Play on NHK','音频由 NHK 自己的播放器提供，将在独立小窗口中打开。':'The audio uses NHK’s own player and opens in a separate window.','打开 NHK 播放窗口':'Open NHK player','返回原位':'Return','关闭':'Close',
-    '开始一篇文本':'Start a document','记录内容，并将选中的词句保存为词卡。':'Write, then save selected words and sentences as cards.','＋ 新建文本':'+ New document','双击阅读或重命名；编辑不影响词卡。':'Double-click to read or rename. Editing does not affect cards.','排序':'Sort','最近更新':'Recently updated','学习日期':'Study date','名称':'Name','语言':'Language','刷新':'Refresh',
+    '开始一篇文本':'Start a document','＋ 新建文本':'+ New document','双击阅读或重命名；编辑不影响词卡。':'Double-click to read or rename. Editing does not affect cards.','排序':'Sort','最近更新':'Recently updated','学习日期':'Study date','名称':'Name','语言':'Language','刷新':'Refresh',
     '调整复习节奏、语音与连接配置。':'Adjust review timing, speech and connection settings.','服务连接':'Service connection','一键使用预设的 Duck Notebook 服务，也可以分别编辑地址。':'Connect to the preset Duck Notebook services or edit each address.','云端':'Cloud','一键连接云端和 GPT':'Connect Cloud and GPT','编辑云端地址':'Edit Cloud URL','编辑 GPT 地址':'Edit GPT URL','复习间隔':'Review intervals','每次记住后会进入下一轮间隔；忘记后回到第一轮。':'Remembering advances to the next interval; forgetting returns to the first.','间隔天数':'Days between reviews','音频速度':'Audio speed','朗读速度':'Speech speed','慢速（0.7×）':'Slow (0.7×)','较慢（0.85×）':'Slower (0.85×)','正常（1.0×）':'Normal (1.0×)','较快（1.15×）':'Faster (1.15×)','保存设置':'Save settings',
     '搜索和管理词卡。':'Search and manage cards.','导出':'Export','＋ 添加词卡':'+ Add flashcard','全部语言':'All languages','朗读原句':'Read sentence','编辑':'Edit','准备本次复习':'Prepare today’s review','退出复习':'Exit review','显示答案':'Show answer','忘记':'Forgot','模糊':'Unsure','掌握':'Mastered',
     '英语':'English','荷兰语':'Dutch','日语':'Japanese','交流方式':'Mode','日常聊天':'Everyday chat','场景角色扮演':'Role-play','场景（可选）':'Scenario (optional)','纠错':'Correction','自然交流':'Natural conversation','严格训练':'Strict training','准备好了，随时开始':'Ready when you are','保存全文':'Save conversation','新对话':'New conversation','对话标签':'Conversation tabs','新建对话':'New conversation','录语音消息':'Record message','结束录音':'Stop recording','发送':'Send',
@@ -395,7 +401,8 @@ if (!FEATURES.conversation) {
     if (Number.isNaN(day.getTime())) return '';
     return [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-');
   };
-  const due = item => !reviewDateOf(item) || localDayKey(reviewDateOf(item)) <= localDayKey(new Date());
+  const due = item => item.fsrs ? Date.parse(reviewDateOf(item)) <= Date.now()
+    : !reviewDateOf(item) || localDayKey(reviewDateOf(item)) <= localDayKey(new Date());
   const overdueDays = item => {
     if (!reviewDateOf(item)) return 0;
     const scheduled = new Date(localDayKey(reviewDateOf(item)) + 'T00:00:00');
@@ -870,7 +877,7 @@ if (!FEATURES.conversation) {
     if (!modules.length) return null;
     const active = modules.filter(module => module.name !== 'Collections recovery' || module.pending || module.conflicts || module.epochChanged);
     return {
-      modules, pending: active.reduce((sum, status) => sum + status.pending, 0),
+      modules, pending: active.reduce((sum, status) => sum + status.pending, practiceProgress?.pending() ? 1 : 0),
       conflicts: active.reduce((sum, status) => sum + status.conflicts, 0),
       candidates: modules.reduce((sum, status) => sum + status.candidates, 0),
       ready: active.every(status => status.ready),
@@ -1018,6 +1025,7 @@ if (!FEATURES.conversation) {
       renderResources();
       renderResourceSettings();
       if (!reviewView.hidden) renderReviewList();
+      if (!$('#practiceView').hidden) practice.refresh();
       renderSyncPanel();
     }, 0);
   }
@@ -1075,15 +1083,20 @@ if (!FEATURES.conversation) {
   function scheduleSyncFlush() {
     clearTimeout(flushTimer);
     flushTimer = setTimeout(() => {
-      if (!combinedSyncStatus()?.pending) return;
+      const status = combinedSyncStatus();
+      if (!status?.pending) return;
       if (syncBusy) { flushAfterSync = true; return; }
-      if (canAutoSync()) void pushAllToCloud();
+      // A hint or answer does not need to pull every document and collection.
+      const onlyProgress = practiceProgress?.pending() && status.pending === 1 && status.ready &&
+        !status.error && !status.conflicts && !status.epochChanged && !syncFailure;
+      if (canAutoSync()) void pushAllToCloud({ trigger: onlyProgress ? 'practice-only' : 'outbox' });
     }, 150);
   }
 
   function refreshSyncWhenAvailable(event) {
     updateSyncIndicator();
-    const resumed = event?.type === 'online' || (event?.type === 'pageshow' && event.persisted);
+    const resumed = event?.type === 'online' || (event?.type === 'pageshow' && event.persisted) ||
+      (event?.type === 'visibilitychange' && document.body.dataset.activeView === 'practice');
     if (canAutoSync() && (resumed || Date.now() - lastSyncAttempt >= (combinedSyncStatus()?.pending ? 1000 : 30000))) {
       void pushAllToCloud({ trigger: event?.type || 'startup' });
     }
@@ -1114,9 +1127,20 @@ if (!FEATURES.conversation) {
     lastSyncAttempt = Date.now();
     syncFlight = Promise.resolve().then(async () => {
       try {
+        if (trigger === 'practice-only') {
+          await practiceProgress.sync(notebook.status().epoch);
+          return !practiceProgress.pending();
+        }
         await notebook.sync();
         if (generation !== networkGeneration) return false;
         syncFailure = '';
+        const status = notebook.status();
+        if (status.ready && !status.epochChanged && !status.error && !status.pending && !status.conflicts &&
+            (practiceProgress.pending() || document.body.dataset.activeView === 'practice')) {
+          try { await practiceProgress.sync(status.epoch); }
+          catch { syncFailure = 'Could not sync practice progress.'; }
+          if (generation !== networkGeneration) return false;
+        }
         const collection = collectionsEngine || collectionsRecoveryEngine || collectionsProbe;
         if (collection) {
           const result = await collection.sync();
@@ -1134,7 +1158,7 @@ if (!FEATURES.conversation) {
       } finally {
         syncBusy = false;
         syncFlight = null;
-        if (notebook === engine && generation === networkGeneration) applySyncProjection();
+        if (trigger !== 'practice-only' && notebook === engine && generation === networkGeneration) applySyncProjection();
         else updateSyncIndicator();
         const status = combinedSyncStatus();
         if (flushAfterSync && !syncFailure && !status?.error && !status?.epochChanged && !status?.conflicts) scheduleSyncFlush();
@@ -1156,11 +1180,6 @@ if (!FEATURES.conversation) {
   async function deleteFromCloud(id) {
     if (!editableSyncRecord('card', id)) return false;
     return commitSync(instance => instance.remove('card', String(id)));
-  }
-
-  async function patchReviewOnCloud(id, level, nextReview) {
-    if (!editableSyncRecord('card', id)) return false;
-    return commitSync(instance => instance.put('card', String(id), { level: Number(level) || 0, next_review: nextReview }));
   }
 
   // ── 完整 transcript 归档 API ─────────────────────
@@ -3402,7 +3421,7 @@ if (!FEATURES.conversation) {
     const query = ($('#reviewSearch')?.value || '').trim().toLowerCase();
     return state.items.filter(item => {
       const matchesLanguage = language === 'all' || (item.language || 'nl') === language;
-      const haystack = [item.text, item.sentence, item.meaning, item.note].join(' ').toLowerCase();
+      const haystack = [item.text, item.sentence, item.meaning, item.note, ...cardSentences(item).map(p => p.zh)].join(' ').toLowerCase();
       return matchesLanguage && (!query || haystack.includes(query));
     });
   }
@@ -3424,6 +3443,10 @@ if (!FEATURES.conversation) {
     list.innerHTML = cards.length ? cards.map(item => {
       const id = esc(item.id);
       const isOpen = expanded.has(String(item.id));
+      const lines = cardSentences(item);
+      const paired = lines.some(line => line.zh);
+      const numbered = lines.map(({ text, zh }, i) =>
+        `<span class="card-line" data-number="${i + 1}." data-user-content lang="${contentLanguage(text, item.language)}">${esc(text)}${zh ? `<small lang="zh">${esc(zh)}</small>` : ''}</span>`).join('');
       return `<article class="flashcard" data-review-id="${id}" data-paper-size="small">
         <div class="flashcard-language">${languageName(item.language || 'nl')}</div>
         <details class="flashcard-menu">
@@ -3435,7 +3458,7 @@ if (!FEATURES.conversation) {
         </details>
         <button class="flashcard-body" type="button" data-review-toggle aria-expanded="${isOpen}" aria-controls="review-answer-${id}">
           <strong lang="${contentLanguage(item.text, item.language)}" data-user-content${[...String(item.text || '')].length > 19 ? ' class="flashcard-long"' : ''}>${esc(item.text)}</strong>
-          <span lang="${contentLanguage(item.sentence || '', item.language)}" data-user-content>${esc(item.sentence || 'No original sentence saved')}</span>
+          ${paired || lines.length > 1 ? numbered : `<span lang="${contentLanguage(item.sentence || '', item.language)}" data-user-content>${esc(item.sentence || 'No original sentence saved')}</span>`}
         </button>
         <div class="flashcard-answer" id="review-answer-${id}" ${isOpen ? '' : 'hidden'}>
           <span lang="${contentLanguage(item.meaning || '')}" data-user-content>${esc(item.meaning || 'No definition added')}</span>
@@ -3492,21 +3515,21 @@ if (!FEATURES.conversation) {
 
   let editingReviewCardId = null;
 
+  const reviewSentences = sentenceEditor($('#reviewCardSentence'));
   function openReviewCardDialog(item = null) {
     if (item && !editableSyncRecord('card', item.id, item)) return;
     editingReviewCardId = item ? String(item.id) : null;
     reviewEditOriginal = item ? structuredClone(item) : null;
     $('#reviewCardForm').reset();
     $('#reviewCardDialogTitle').textContent = item ? '编辑词卡' : '添加词卡';
-    $('#reviewCardDialogDescription').textContent = item ? 'Update this flashcard’s details.' : 'Create a flashcard for a word or expression.';
     $('#saveReviewCard').textContent = item ? 'Save changes' : 'Add flashcard';
     $('#reviewCardLanguage').value = item?.language || (['en', 'nl', 'ja'].includes(state.cardLanguage) ? state.cardLanguage : 'en');
     $('#reviewCardText').value = item?.text || '';
-    $('#reviewCardSentence').value = item?.sentence || '';
+    reviewSentences.set(cardSentences(item));
     $('#reviewCardMeaning').value = item?.meaning || '';
     $('#reviewCardNote').value = item?.note || '';
     $('#reviewCardDialog').showModal();
-    setTimeout(() => $('#reviewCardText').focus(), 0);
+    $('#reviewCardForm .review-card-fields').scrollTop = 0;
   }
 
   $('#addReviewCard').onclick = () => {
@@ -3518,6 +3541,9 @@ if (!FEATURES.conversation) {
     const text = $('#reviewCardText').value.trim();
     if (!text) { $('#reviewCardText').focus(); return; }
     const language = $('#reviewCardLanguage').value;
+    const lines = reviewSentences.read();
+    if (!lines) return;
+    if (!lines.translations.length && !reviewEditOriginal?.translations) delete lines.translations;
     const existing = editingReviewCardId ? state.items.find(item => String(item.id) === editingReviewCardId) : null;
     if (editingReviewCardId && !existing) return notify('This flashcard was deleted or is missing. Check the Sync panel.', 'error');
     const card = existing ? { ...existing } : {
@@ -3526,11 +3552,11 @@ if (!FEATURES.conversation) {
     };
     Object.assign(card, {
       text, language,
-      sentence: $('#reviewCardSentence').value.trim(),
+      ...lines,
       meaning: $('#reviewCardMeaning').value.trim(),
       note: $('#reviewCardNote').value.trim(),
     });
-    if (!await pushCardToCloud(editedFields(card, reviewEditOriginal, ['text', 'language', 'sentence', 'meaning', 'note']))) return;
+    if (!await pushCardToCloud(editedFields(card, reviewEditOriginal, ['text', 'language', 'sentence', 'translations', 'meaning', 'note']))) return;
     state.cardLanguage = language;
     $('#reviewLanguageFilter').value = 'all';
     save(); render(); renderReviewList();
@@ -3799,23 +3825,30 @@ if (!FEATURES.conversation) {
     cardEl.querySelectorAll('[data-study-rating]').forEach(button => button.onclick = () => rateDailyReview(item, button.dataset.studyRating));
   }
 
-  async function applyReviewRating(item, rating) {
+  async function applyReviewRating(item, rating, practiceKind = 'due', errors = { mastered: 0, fuzzy: 4, forgot: 7 }[rating]) {
     if (reviewRatingBusy) return false;
     const current = state.items.find(card => String(card.id) === String(item.id));
     if (!current) { notify('这条归档标注已没有活动词卡，不能通过复习复活；请到同步处理面板恢复或新建词卡。', 'error'); return false; }
     if (!editableSyncRecord('card', current.id, current)) return false;
     const currentLevel = Math.max(0, Number(current.level) || 0);
-    const reviewedAt = new Date().toISOString();
+    if (current.fsrs?.last_review !== item.fsrs?.last_review || current.next_review !== item.next_review) {
+      notify('This card was rescheduled. Return to Practice to reload the queue.', 'error');
+      return false;
+    }
+    const now = new Date();
+    const reviewedAt = now.toISOString();
     let nextLevel = currentLevel;
     if (rating === 'mastered') nextLevel = Math.min(currentLevel + 1, state.reviewIntervals.length);
     if (rating === 'forgot') nextLevel = 0;
-    const intervalIndex = rating === 'mastered' ? Math.max(0, nextLevel - 1) : rating === 'fuzzy' ? Math.max(0, currentLevel - 1) : 0;
-    const days = rating === 'postpone' ? 1 : state.reviewIntervals[Math.min(intervalIndex, state.reviewIntervals.length - 1)] || 1;
-    const nextReview = scheduleReviewDate(days);
+    const schedule = rating === 'postpone' ? { next_review: scheduleReviewDate(1) }
+      : schedulePractice(current, errors, practiceKind, now, state.practiceSettings);
+    const nextReview = schedule.next_review;
     reviewRatingBusy = true;
-    try { if (!await patchReviewOnCloud(current.id, nextLevel, nextReview)) return false; }
+    try {
+      if (!await commitSync(instance => instance.put('card', String(current.id), { level: nextLevel, ...schedule }))) return false;
+    }
     finally { reviewRatingBusy = false; }
-    state.reviewLog[String(current.id)] = [...reviewLogFor(current), { at: reviewedAt, rating, level: nextLevel, nextReview }].slice(-50);
+    state.reviewLog[String(current.id)] = [...reviewLogFor(current), { at: reviewedAt, rating, level: nextLevel, nextReview, practiceKind }].slice(-50);
     save(); render();
     return true;
   }
@@ -6305,6 +6338,25 @@ if (!FEATURES.conversation) {
   };
 
   // ── 导航切换 ──────────────────────────────────────
+  practiceProgress = createPracticeProgress({
+    key: `${key}:practice:${apiConfig.email || 'default'}`,
+    transport: change => syncTransport(initialScope, '/api/practice/progress', change),
+    warn: message => notify(message, 'error'),
+    changed: remote => {
+      if (remote) practice.progressChanged();
+      updateSyncIndicator();
+      if (practiceProgress.pending()) scheduleSyncFlush();
+    },
+  });
+  const practice = createPractice($('#practiceView'), {
+    progress: practiceProgress,
+    cards: () => state.items, due, reviewLogFor, localDayKey, shuffledReviewIds,
+    preferences: () => state.practiceSettings,
+    saveSettings: practiceSettings => savePreferences({ practiceSettings }),
+    rate: (card, errors, kind) => applyReviewRating(card, errors >= 7 ? 'forgot' : errors ? 'fuzzy' : 'mastered', kind, errors),
+    speak: speakSentence, languageName, esc,
+    openCards: () => activateView('cards'),
+  });
   const validViews = new Set([...NOTEBOOK_VIEWS, 'settings', 'resources', 'resource-settings']);
   const settingsTabs = [...document.querySelectorAll('[data-settings-tab]')];
   let activeSettingsTab = 'general';
@@ -6523,7 +6575,12 @@ if (!FEATURES.conversation) {
       $('#notebookRight').hidden = isResource || (!FEATURES.dailyReview && view !== 'editor' && !(view === 'history' && !$('#archiveReader').hidden));
       queueNotebookOutline();
       setInterfaceLanguageTheme(view === 'editor' ? state.currentLanguage : view === 'conversation' ? state.chatLanguage : view === 'cards' ? ($('#reviewLanguageFilter').value === 'all' ? 'en' : $('#reviewLanguageFilter').value) : view === 'daily-review' ? (state.reviewMode === 'mixed' ? 'en' : state.cardLanguage) : 'en');
-      $('#workspace').hidden = view === 'history' || view === 'settings' || view === 'cards' || view === 'daily-review' || view === 'conversation' || view === 'resources' || view === 'resource-settings';
+      $('#workspace').hidden = view !== 'editor';
+      $('#practiceView').hidden = view !== 'practice';
+      if (view === 'practice') {
+        practice.refresh();
+        if (canAutoSync()) void pushAllToCloud({ trigger: 'practice' });
+      }
       $('#archiveView').hidden = view !== 'history';
       $('#settingsView').hidden = view !== 'settings';
       reviewView.hidden = view !== 'cards';

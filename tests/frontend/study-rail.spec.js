@@ -67,8 +67,12 @@ test('Explain and save a flashcard from the simplified selection menu', async ({
   expect((await rail.boundingBox()).x).toBeGreaterThan(workspace.x + workspace.width);
   await page.screenshot({ path: info.outputPath('explain.png') });
   await page.locator('#makeCard').click();
-  const front = [sentence, ...translation.examples.map(pair => pair.text)].join('\n');
-  await expect(page.locator('#studySentence')).toHaveValue(front);
+  const pairs = [{ text: sentence, zh: translation.context }, ...translation.examples];
+  await expect(rail.locator('.sentence-pair b')).toHaveText(['1.', '2.', '3.', '4.']);
+  for (const [index, pair] of pairs.entries()) {
+    await expect(rail.getByLabel(`Sentence ${index + 1}`, { exact: true })).toHaveValue(pair.text);
+    await expect(rail.getByLabel(`Translation ${index + 1}`)).toHaveValue(pair.zh);
+  }
   await expect(page.locator('#studyLanguage')).toHaveValue('nl');
   await expect(page.locator('#meaning')).toHaveValue(translation.chinese);
   const labelStyle = el => {
@@ -98,10 +102,29 @@ test('Explain and save a flashcard from the simplified selection menu', async ({
   await page.locator('[data-view="cards"]').click();
   await expect(page.locator('#reviewView')).toContainText('had zin in');
   await expect(page.locator('.flashcard-language')).toHaveText('English');
-  await expect(page.locator('.flashcard-body span')).toHaveText(front);
-  await expect(page.locator('.flashcard-body span')).toHaveCSS('font-family', /Nunito Variable/);
+  const lines = page.locator('.flashcard-body .card-line');
+  await expect(lines.first()).toHaveCSS('font-family', /Nunito Variable/);
+  await expect(lines.locator('small:visible')).toHaveCount(0);
   await page.locator('.flashcard-body').click();
-  await expect(page.locator('.flashcard-answer')).toContainText(translation.examples[2].zh);
+  for (const [index, pair] of pairs.entries()) {
+    await expect(lines.nth(index)).toContainText(pair.text);
+    await expect(lines.nth(index).locator('small')).toBeVisible();
+    await expect(lines.nth(index).locator('small')).toHaveText(pair.zh);
+  }
+  await expect(page.locator('.flashcard-answer')).not.toContainText(translation.examples[2].zh);
+  await page.locator('.flashcard').screenshot({ path: info.outputPath('paired-back.png') });
+  await page.locator('.flashcard-menu summary').click();
+  await page.locator('[data-review-edit]').click();
+  const dialog = page.locator('#reviewCardDialog');
+  await dialog.getByLabel('Remove sentence 2').click();
+  await expect(dialog.getByLabel('Translation 2')).toHaveValue(translation.examples[1].zh);
+  await dialog.getByLabel('Translation 2').fill('想去散步吗？');
+  await page.locator('#saveReviewCard').click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await page.locator('.flashcard-body').click();
+  await expect(lines).toHaveCount(3);
+  await expect(lines.nth(1).locator('small')).toHaveText('想去散步吗？');
 });
 
 test('an older explanation cannot overwrite a newer selection or its card', async ({ page }) => {
@@ -134,7 +157,8 @@ test('a standalone expression does not repeat itself as the original sentence', 
   await select(page);
   await page.locator('#openLanguageAssistant').click();
   await page.locator('#makeCard').click();
-  await expect(page.locator('#studySentence')).toHaveValue(translation.examples.map(pair => pair.text).join('\n'));
+  await expect(page.locator('#studyCardForm .sentence-pair')).toHaveCount(3);
+  await expect(page.locator('#studySentence')).toHaveValue(translation.examples[0].text);
 });
 
 test('narrow screen supports retry and legacy translations without a modal', async ({ page }, info) => {

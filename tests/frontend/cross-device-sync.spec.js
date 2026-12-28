@@ -7,6 +7,95 @@ async function syncNow(page) {
   await page.keyboard.press('Escape');
 }
 
+test('practice hands off an interrupted round between desktop and mobile without double rating', async ({ browser, baseURL }, info) => {
+  const epoch = 'practice-test', remote = 'https://practice.test';
+  const headers = { 'access-control-allow-origin': baseURL, 'access-control-allow-credentials': 'true',
+    'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+  const objects = [
+    { entity: 'settings', id: 'resources', revision: 1, deleted: false,
+      data: { id: 'resources', types: [], groups: [], tags: [], decks: [], languages: [] } },
+    { entity: 'card', id: 'nl1', revision: 2, deleted: false,
+      data: { id: 'nl1', text: 'rekening', meaning: '账单', language: 'nl', sentence: 'Mag ik de rekening?' } },
+  ];
+  let head = 2, saved = { epoch, version: null, checkpoint: null };
+  const contexts = await Promise.all([browser.newContext(), browser.newContext({ viewport: { width: 390, height: 844 } })]);
+  try {
+    for (const ctx of contexts) {
+      await ctx.addInitScript(url => {
+        localStorage.setItem('dutch-transcript-api-config', JSON.stringify({ baseUrl: url }));
+        localStorage.setItem('coachpage-system-font', 'rounded');
+      }, remote);
+      await ctx.route('**/*', route => {
+        const req = route.request(), url = new URL(req.url());
+        if (url.origin === baseURL) return route.continue();
+        if (url.origin !== remote) return route.abort();
+        if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        if (url.pathname === '/api/practice/progress') {
+          if (req.method() === 'POST') {
+            const { base, version, checkpoint } = req.postDataJSON();
+            if (base !== saved.version) return route.fulfill({ status: 409, headers, json: saved });
+            saved = { epoch, version, checkpoint };
+          }
+          return route.fulfill({ headers, json: saved });
+        }
+        if (req.method() === 'GET') return route.fulfill({ headers, json: {
+          protocol: 2, epoch, head, objects, mode: 'active', collections_schema: 1,
+        } });
+        const op = req.postDataJSON();
+        const card = objects[1];
+        expect(op.id).toBe(card.id);
+        card.data = { ...card.data, ...op.patch };
+        card.revision = ++head;
+        return route.fulfill({ headers, json: { ok: true, epoch, head, opId: op.opId, object: card } });
+      });
+    }
+    const [desktop, mobile] = await Promise.all(contexts.map(ctx => ctx.newPage()));
+    const open = page => page.goto(`${baseURL}/?view=practice`);
+    await open(desktop);
+    const view = desktop.locator('#practiceView');
+    await view.getByText(/Learn new words/).click();
+    await view.getByText('Show answer').click();
+    await view.getByText('Forgot').click();
+    await view.getByRole('textbox').fill('wrong');
+    await view.getByText('Check answer').click();
+    await expect.poll(() => saved.checkpoint?.queue[0].wrong).toBe(2);
+    await open(mobile);
+    const phone = mobile.locator('#practiceView');
+    await expect(phone.locator('.pr-resume')).toContainText('2 / 3');
+    await mobile.screenshot({ path: info.outputPath('continue-mobile.png') });
+    await phone.getByText(/Continue practice/).click();
+    await expect(phone.getByText('Spelling')).toBeVisible();
+    await phone.getByRole('textbox').fill('rekening');
+    await phone.getByText('Check answer').click();
+    await phone.getByText(/Continue/).click();
+    await expect.poll(() => saved.checkpoint?.index).toBe(2);
+    await syncNow(desktop);
+    await expect(view.locator('.pr-resume')).toContainText('3 / 3');
+    await view.getByText(/Continue practice/).click();
+    await expect(view.getByText('Sentence completion')).toBeVisible();
+    await contexts[0].setOffline(true);
+    await view.getByRole('textbox').fill('rekening');
+    await view.getByText('Check answer').click();
+    await expect(view.getByRole('status')).toContainText('Correct');
+    await view.getByText('← Practice').click();
+    await view.getByText(/Continue practice/).click();
+    await expect(view.getByRole('status')).toContainText('Correct');
+    await view.getByText(/Continue/).click();
+    await expect(view).toContainText('Session complete');
+    expect(saved.checkpoint.index).toBe(2);
+    await contexts[0].setOffline(false);
+    await desktop.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect.poll(() => saved.checkpoint).toBeNull();
+    expect(head).toBe(3);
+    expect(objects[1].data.fsrs.errors).toBe(2);
+    await syncNow(mobile);
+    await expect(phone.getByText('Practice', { exact: true })).toBeVisible();
+    await expect(phone.locator('.pr-resume')).toHaveCount(0);
+  } finally {
+    await Promise.all(contexts.map(ctx => ctx.close()));
+  }
+});
+
 test('shared sync endpoint converges across mobile and desktop after offline updates', async ({ browser, baseURL }, testInfo) => {
   const remote = 'https://raven-sync-fixture.test';
   const headers = { 'access-control-allow-origin': baseURL, 'access-control-allow-credentials': 'true',

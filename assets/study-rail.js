@@ -1,4 +1,5 @@
 import './study-rail.css';
+import { sentenceEditor } from './card-sentences.js';
 
 async function translate(url, { text, sentence, language }, signal) {
   const response = await fetch(url, {
@@ -31,6 +32,7 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
   const $ = id => document.getElementById(id);
   const rail = $('languageAssistant');
   const result = $('assistantResult');
+  const sentences = sentenceEditor($('studySentence'));
   const compact = matchMedia('(max-width: 1080px)');
   let pending, current;
 
@@ -96,7 +98,8 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     rail.hidden = false;
     $('assistantSelection').textContent = $('studyFront').value = text;
     $('studyLanguage').value = selection.language;
-    $('studySentence').value = sentence === text ? '' : sentence;
+    current.sourceSentence = sentence === text ? '' : sentence.replace(/\s*\r?\n\s*/g, ' ');
+    sentences.set(current.sourceSentence ? [{ text: current.sourceSentence }] : []);
     $('meaning').value = $('note').value = '';
     $('addItem').disabled = false;
     explain();
@@ -141,11 +144,10 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
       block.append(heading, list);
       result.append(block);
     }
-    // The review screen displays text and sentence together before revealing the answer.
-    const original = $('studySentence').value;
-    $('studySentence').value = [original, ...examples.map(pair => pair.text)].filter(Boolean).join('\n');
+    const original = current.sourceSentence;
+    sentences.set(original ? [{ text: original, zh: context }, ...examples] : examples);
     $('meaning').value = chinese || english;
-    $('note').value = [chinese && english, grammar, original && context, ...examples.map(pair => pair.zh)]
+    $('note').value = [chinese && english, grammar]
       .filter(Boolean).join('\n');
   }
 
@@ -189,11 +191,13 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     const session = current;
     const text = $('studyFront').value.trim();
     if (!text || session.saving) return;
+    const lines = sentences.read();
+    if (!lines) return;
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     session.saving = $('addItem').disabled = true;
     const saved = await saveCard({
-      id, text, sentence: $('studySentence').value.trim(), language: $('studyLanguage').value,
+      id, text, ...lines, language: $('studyLanguage').value,
       meaning: $('meaning').value.trim(), note: $('note').value.trim(),
       level: 0, created_at: now, next_review: now,
     });

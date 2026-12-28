@@ -62,7 +62,7 @@
 .study-rail label { display: grid; gap: 6px; }
 .study-rail label, #studyCardForm legend { color: #34382f; }
 .study-card-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
-#studyLanguage {
+#studyLanguage, #reviewCardLanguage {
   font: inherit;
   color: inherit;
   padding: 5px;
@@ -71,11 +71,11 @@
   background: #2633330c;
   cursor: pointer;
 }
-#studyLanguage:hover { background: #26333316; }
-#studyLanguage:focus-visible { outline: 1px solid #316884; }
-#studyCardForm fieldset { margin: 0; padding: 0; min-width: 0; border: none; }
-#studyCardForm legend { padding: 0; margin-bottom: 6px; }
-#studyCardForm textarea {
+:is(#studyLanguage, #reviewCardLanguage):hover { background: #26333316; }
+:is(#studyLanguage, #reviewCardLanguage):focus-visible { outline: 1px solid #316884; }
+:is(#studyCardForm, #reviewCardForm) fieldset { margin: 0; padding: 0; min-width: 0; border: none; }
+:is(#studyCardForm, #reviewCardForm) legend { padding: 0; margin-bottom: 6px; }
+:is(#studyCardForm, #reviewCardForm) textarea {
   display: block;
   width: 100%;
   resize: none;
@@ -89,19 +89,94 @@
   min-height: 2.25em;
   max-height: 15em;
 }
-#studyCardForm :is(.study-front-input, #meaning, #note) {
+:is(#studyCardForm, #reviewCardForm) :is(.study-front-input, #meaning, #note, #reviewCardMeaning, #reviewCardNote) {
   border-radius: 7px;
   box-shadow: 0 1px 2px #473c2624, 0 3px 7px #473c260d;
 }
 .study-front-input { background: #fff4d5; }
-#studyCardForm #meaning { background: #e7f3ec; }
-#studyCardForm #note { background: #edf3fa; }
-#studyCardForm #studyFront { border-radius: 7px 7px 0 0; border-bottom: 1px solid #82682225; }
-#studyCardForm #studySentence { border-radius: 0 0 7px 7px; }
-#studyCardForm textarea:hover { box-shadow: inset 0 0 0 1px #27514d40; }
-#studyCardForm textarea:focus { outline: 1px solid #397e85; outline-offset: -1px; }
-#studyCardForm :is(#studySentence, #note) { min-height: 3.75em; }
+#studyCardForm #meaning, #reviewCardForm #reviewCardMeaning { background: #e7f3ec; }
+#studyCardForm #note, #reviewCardForm #reviewCardNote { background: #edf3fa; }
+#studyCardForm #studyFront, #reviewCardForm #reviewCardText { border-radius: 7px 7px 0 0; border-bottom: 1px solid #82682225; }
+:is(#studyCardForm, #reviewCardForm) textarea:hover { box-shadow: inset 0 0 0 1px #27514d40; }
+:is(#studyCardForm, #reviewCardForm) textarea:focus { outline: 1px solid #397e85; outline-offset: -1px; }
+#studyCardForm #note { min-height: 3.75em; }
 #studyCardForm #note { max-height: 9.75em; }
+#reviewCardDialog {
+  --gutter: clamp(16px, 4vw, 24px);
+  width: min(520px, calc(100vw - 24px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  color: #263333;
+  background: #fbf8f0;
+}
+#reviewCardForm {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+  font: 16px/1.5 var(--raven-ui-font);
+}
+#reviewCardForm .study-card-heading { padding: var(--gutter) var(--gutter) 10px; }
+#reviewCardDialogTitle { margin: 0; font: 700 21px/1.25 var(--raven-ui-font); }
+.review-card-fields {
+  display: grid;
+  gap: 16px;
+  padding: 6px var(--gutter) 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#reviewCardForm :is(label, legend) {
+  font: 550 var(--raven-nav-size)/1.3 var(--raven-ui-font);
+  -webkit-text-stroke-width: var(--raven-ink-normal);
+}
+#reviewCardForm label { display: grid; gap: 6px; min-width: 0; }
+#reviewCardForm textarea { font: 400 16px/1.5 var(--raven-content-font); min-width: 0; }
+#reviewCardForm #reviewCardMeaning { min-height: 4em; }
+#reviewCardForm #reviewCardNote { min-height: 5.5em; }
+#reviewCardForm .study-actions { display: flex; padding: 4px var(--gutter) var(--gutter); }
+#reviewCardForm button { min-height: 44px; border: none; border-radius: 8px; font-family: inherit; cursor: pointer; }
+#cancelReviewCard { padding: 9px 14px; background: transparent; color: inherit; }
+#cancelReviewCard:hover { background: #2633330c; }
+.sentence-pair {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 26px;
+  padding: 7px 3px 7px 8px;
+  align-items: start;
+}
+.sentence-pair + .sentence-pair { border-top: 1px solid #82682222; }
+.sentence-pair b { color: #806327; font: 600 14px/28px var(--raven-content-font); text-align: center; }
+:is(#reviewCardForm, #studyCardForm) .sentence-pair textarea {
+  grid-column: 2;
+  padding: 3px 4px;
+  min-height: 1.9em;
+  font: 400 16px/1.45 var(--raven-content-font);
+}
+:is(#reviewCardForm, #studyCardForm) .sentence-pair textarea[lang="zh"] {
+  color: #52655d;
+  font-size: 14px;
+}
+:is(#reviewCardForm, #studyCardForm) .study-front-input button {
+  grid-area: 1 / 3;
+  min-height: 28px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: #746347;
+  font-size: 17px;
+}
+:is(#reviewCardForm, #studyCardForm) .study-front-input .add-sentence {
+  color: #285e58;
+  font: 600 14px/1.4 var(--raven-ui-font);
+  padding: 6px 12px 10px;
+}
+:is(#reviewCardForm, #studyCardForm) .study-front-input button:hover { background: #82682212; }
+.flashcard-body .card-line { position: relative; padding-left: 1.45em; }
+.card-line::before { content: attr(data-number); position: absolute; left: 0; color: #866737; font-weight: 600; }
+.card-line small, .card-translation { display: block; font: 400 14px/1.55 var(--raven-content-font); color: #50655d; margin-top: 3px; }
+.flashcard-body[aria-expanded="false"] .card-line small { display: none; }
 .study-actions { justify-content: flex-end; flex-wrap: wrap; gap: 6px; font-size: 15px; }
 .study-actions .study-save { background: #1a4947; color: white; padding: 9px 14px; font-weight: 700; }
 .study-actions .study-save:hover { background: #103b39; }

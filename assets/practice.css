@@ -1,0 +1,242 @@
+#practiceView {
+  color: var(--ink);
+  font: 16px/1.5 var(--raven-ui-font);
+  overflow-wrap: anywhere;
+}
+#practiceView::before {
+  content: "";
+  position: absolute;
+  top: -8px;
+  left: calc(50% - 34px);
+  width: 68px;
+  height: 18px;
+  background: #d8c69a99;
+  transform: rotate(-4deg);
+}
+#practiceView h2 {
+  margin: 0;
+  font: 700 var(--raven-page-size)/1.2 var(--raven-display-font);
+  letter-spacing: -.03em;
+}
+#practiceView small, #practiceView p {
+  display: block;
+  color: #59655f;
+  font: 400 15px/1.5 var(--raven-content-font);
+}
+#practiceView .pr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#practiceView .pr-foot { border-top: 1px solid #83776245; padding-top: 18px; }
+#practiceView .pr-list { margin-top: 24px; }
+#practiceView .pr-resume {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 14px;
+  background: #f7e38a40;
+  border-radius: var(--desk-radius);
+}
+#practiceView .pr-resume .pr-row { gap: 6px; }
+@media (max-width: 540px) {
+  #practiceView .pr-resume .pr-row { width: 100%; justify-content: space-between; }
+  #practiceView .pr-resume button { padding-inline: 6px; font-size: 14px; }
+}
+#practiceView button {
+  background: transparent;
+  color: var(--desk-link);
+  border: 1px solid transparent;
+  border-radius: var(--desk-radius);
+  font: 700 15px/1.35 var(--raven-ui-font);
+  padding: 9px 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+#practiceView .pr-main {
+  background: #df9e78;
+  border-color: #a46c4f;
+  color: #30241d;
+  padding-inline: 16px;
+  box-shadow: 0 2px 0 #a46c4f55;
+}
+#practiceView .pr-option {
+  display: grid;
+  grid-template-columns: minmax(48px, max-content) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 19px 6px;
+  border-radius: 0;
+  border-top-color: #83776245;
+  color: inherit;
+  text-align: left;
+  font-size: 18px;
+}
+#practiceView strong {
+  background: linear-gradient(transparent 58%, #f7e38abf 58%);
+  font-family: var(--raven-display-font);
+}
+#practiceView .pr-option strong {
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  text-align: center;
+  justify-self: center;
+  padding: 0 4px;
+}
+#practiceView .pr-option small { margin-top: 3px; }
+#practiceView button:hover:not(:disabled) { background-color: #8f795b16; }
+#practiceView .pr-main:hover:not(:disabled) { background-color: #edb391; }
+#practiceView button:disabled { color: #68716c; opacity: 1; cursor: default; }
+#practiceView button:disabled strong { background: none; }
+#practiceView :is(button, input, select):focus-visible { outline: 2px solid var(--desk-link); outline-offset: 2px; }
+#practiceView select {
+  font: 16px var(--raven-ui-font);
+  color: inherit;
+  background: var(--desk-sheet);
+  border: 1px solid var(--desk-line);
+  border-radius: var(--desk-radius);
+  max-width: 100%;
+  padding: 7px;
+}
+#practiceView .pr-fields { display: flex; flex-wrap: wrap; gap: 18px; margin: 28px 0; }
+#practiceView .pr-fields label { display: grid; gap: 6px; }
+#practiceView progress { width: 100%; height: 8px; accent-color: #57846b; }
+#practiceView .pr-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  min-height: 310px;
+  text-align: center;
+  padding: 26px 0;
+}
+#practiceView .pr-word { font: 700 clamp(30px, 4vw, 46px)/1.3 var(--raven-content-font); }
+#practiceView .pr-meaning { font: 400 clamp(21px, 2.2vw, 26px)/1.5 var(--raven-content-font-sc); }
+#practiceView .pr-context { font: 500 22px/1.55 var(--raven-content-font); }
+#practiceView .pr-actions { justify-content: center; gap: 18px; }
+#practiceView .pr-actions kbd {
+  margin-left: 6px;
+  font: 500 12px var(--raven-content-font);
+  border: 1px solid #49351d42;
+  background: #fff7;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  #practiceView .pr-actions kbd { display: none; }
+  #practiceView .pr-actions { gap: 8px; }
+}
+#practiceView .pr-stage input {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid var(--desk-link);
+  width: min(100%, 320px);
+  text-align: center;
+  font: 500 20px/1.6 var(--raven-content-font);
+  color: inherit;
+}
+#practiceView .pr-stage input::placeholder { font-size: 17px; font-weight: 400; }
+#practiceView .pr-stage input:focus-visible { outline: none; box-shadow: 0 2px var(--desk-link); }
+#practiceView .pr-answer { font: 18px/1.65 var(--raven-content-font); }
+#practiceView .pr-answer b { color: var(--desk-link); }
+#practiceView .pr-settings fieldset {
+  min-width: 0;
+  margin: 22px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid #83776245;
+}
+#practiceView .pr-settings legend {
+  padding-right: 12px;
+  font-weight: 700;
+  font-size: 18px;
+}
+#practiceView .pr-settings .pr-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  align-items: center;
+  margin: 6px 0 12px;
+  gap: 12px;
+}
+#practiceView .pr-settings .pr-fields[hidden] { display: none; }
+#practiceView .pr-settings input[type="number"] {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  text-align: left;
+  border: 1px solid var(--desk-line);
+  border-radius: var(--desk-radius);
+  background: #fffdf8;
+  font-size: 17px;
+}
+#practiceView .pr-toggle { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; }
+#practiceView .pr-toggle input { width: 18px; height: 18px; accent-color: var(--desk-link); }
+#practiceView .pr-settings .pr-foot { margin-top: 16px; }
+#practiceView .pr-settings [role="alert"] { color: var(--danger); }
+#practiceView[aria-busy] button { cursor: wait; opacity: .6; }
+@media (max-width: 700px) {
+  body[data-active-view="practice"] .app {
+    padding-top: max(10px, env(safe-area-inset-top));
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
+  }
+  body[data-active-view="practice"] .app > header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    padding: 6px 10px;
+    gap: 2px 8px;
+    margin-bottom: 10px;
+  }
+  body[data-active-view="practice"] .app > header .brand { display: contents; }
+  body[data-active-view="practice"] .app > header .product-switch {
+    grid-area: 2 / 1 / 3 / -1;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  body[data-active-view="practice"] .app > header .header-actions {
+    grid-area: 1 / 2;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  body[data-active-view="practice"] .app .layout { gap: 12px; }
+  body[data-active-view="practice"] .app .side { container-type: inline-size; margin-bottom: 10px; }
+  body[data-active-view="practice"] .side .desk-rail-title { display: none; }
+  body[data-active-view="practice"] .side .nav { justify-content: space-between; }
+  @container (max-width: 340px) {
+    body[data-active-view="practice"] .side .nav .count { display: none; }
+    body[data-active-view="practice"] .side .nav button { padding-inline: 3px; }
+  }
+  @container (max-width: 270px) {
+    body[data-active-view="practice"] .side .nav { display: grid; grid-template-columns: 1fr 1fr; }
+    body[data-active-view="practice"] .side .nav button { justify-content: center; }
+  }
+  #practiceView::before { display: none; }
+  #practiceView h2 { font-size: 25px; }
+  #practiceView .pr-list { margin-top: 14px; }
+  #practiceView .pr-option {
+    grid-template-columns: minmax(42px, max-content) minmax(0, 1fr) auto;
+    gap: 9px;
+    padding: 15px 0;
+    font-size: 17px;
+  }
+  #practiceView .pr-option strong { font-size: 24px; padding-inline: 2px; }
+  #practiceView .pr-option small { font-size: 14px; line-height: 1.4; }
+  #practiceView .pr-foot { padding-top: 14px; }
+  #practiceView .pr-row:has(> h2) .pr-row { gap: 4px; }
+  #practiceView [data-act="settings"] { padding-inline: 4px; }
+  #practiceView [data-language] { padding: 6px 4px; }
+}
+@media (max-width: 540px) {
+  #practiceView .pr-foot button { padding-inline: 7px; font-size: 14px; }
+  #practiceView .pr-stage { min-height: 250px; }
+}

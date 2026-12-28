@@ -1,5 +1,11 @@
 # Third-party notices
 
+## ts-fsrs
+
+Practice schedules reviews with [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs)
+using the default error thresholds from TypeWords.
+[MIT license](public/ts-fsrs-license.txt), © 2025 Open Spaced Repetition.
+
 ## japanese-analyzer
 
 The Japanese sentence-analysis experience and its token/word-detail data contract

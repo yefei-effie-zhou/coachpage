@@ -1,4 +1,5 @@
 import { readPaperStyle } from './shared/paper-style.js';
+import { validCheckpoint, validVersion } from './shared/practice-checkpoint.js';
 import {
   CollectionError,
   canonicalCollectionsSnapshot,
@@ -958,6 +959,47 @@ async function saveReviewPreferences(request, env, origin, allowedOrigin) {
   return json({ batch_size: batchSize, exercise_mode: exerciseMode, updated_at: updatedAt }, 200, origin, allowedOrigin);
 }
 
+async function practiceProgress(request, env, email, origin, allowedOrigin) {
+  const respond = (value, status = 200) => {
+    const response = json(value, status, origin, allowedOrigin);
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
+  };
+  if (!['GET', 'POST'].includes(request.method)) return respond({ error: 'Method not allowed' }, 405);
+  const db = env.DB.withSession ? env.DB.withSession('first-primary') : env.DB;
+  try {
+    const { epoch } = await db.prepare('SELECT epoch FROM sync_v2_meta WHERE id = 1').first();
+    const owner = JSON.stringify([epoch, email]);
+    let change;
+    if (request.method === 'POST') {
+      if (env.SYNC_READ_ONLY === '1') return respond({ error: 'Sync is read-only' }, 503);
+      change = await request.json().catch(() => null);
+      if (change?.epoch !== epoch || !validVersion(change.version) ||
+          !(change.base === null || validVersion(change.base)) || change.version === change.base ||
+          !validCheckpoint(change.checkpoint)) return respond({ error: 'Invalid practice checkpoint' }, 400);
+    }
+    await db.prepare(`CREATE TABLE IF NOT EXISTS practice_progress (
+      owner TEXT PRIMARY KEY, version TEXT NOT NULL, checkpoint TEXT NOT NULL
+    )`).run();
+    if (change) {
+      // Completing a session writes a versioned null, so stale devices cannot revive it.
+      const data = JSON.stringify(change.checkpoint);
+      if (change.base === null) {
+        await db.prepare('INSERT OR IGNORE INTO practice_progress (owner,version,checkpoint) VALUES (?,?,?)')
+          .bind(owner, change.version, data).run();
+      } else {
+        await db.prepare('UPDATE practice_progress SET version=?,checkpoint=? WHERE owner=? AND version=?')
+          .bind(change.version, data, owner, change.base).run();
+      }
+    }
+    const row = await db.prepare('SELECT version,checkpoint FROM practice_progress WHERE owner=?').bind(owner).first();
+    const result = { epoch, version: row?.version ?? null, checkpoint: row ? JSON.parse(row.checkpoint) : null };
+    return respond(result, change && change.version !== result.version ? 409 : 200);
+  } catch {
+    return respond({ error: 'Practice progress is temporarily unavailable.' }, 503);
+  }
+}
+
 async function getDailyReviewPlan(request, env, origin, allowedOrigin) {
   const key = String(new URL(request.url).searchParams.get('key') || '').slice(0, 160);
   if (!key) return json({ error: '缺少复习计划 key。' }, 400, origin, allowedOrigin);
@@ -1341,9 +1383,32 @@ function syncVisible(object, settings) {
   return { ...object, data: { ...object.data, language: name || object.data.legacy_language || (object.data.language_id === null ? '不限语言' : object.data.language) } };
 }
 
+function syncReviewMemory(memory, nextReview) {
+  const common = ['last_review', 'errors', 'kind'];
+  syncAssert(memory && typeof memory === 'object' && !Array.isArray(memory) &&
+    Number.isSafeInteger(memory.errors) && memory.errors >= 0 && ['due', 'fresh'].includes(memory.kind) &&
+    typeof memory.last_review === 'string' && syncTime(memory.last_review, null) === memory.last_review &&
+    Date.parse(memory.last_review) < Date.parse(nextReview), 'Invalid FSRS review state.');
+  if (Object.hasOwn(memory, 'warmup')) {
+    syncAssert([1, 2, 3].includes(memory.warmup) &&
+      Object.keys(memory).every(key => key === 'warmup' || common.includes(key)), 'Invalid new word step.');
+    return memory;
+  }
+  const counts = ['elapsed_days', 'scheduled_days', 'reps', 'lapses', 'learning_steps'];
+  const fields = [...common, ...counts, 'stability', 'difficulty', 'state'];
+  syncAssert(
+    Object.keys(memory).every(key => fields.includes(key)) &&
+    counts.every(key => Number.isSafeInteger(memory[key]) && memory[key] >= 0) &&
+    memory.reps > 0 && memory.lapses <= memory.reps && memory.learning_steps <= 2 &&
+    Number.isFinite(memory.stability) && memory.stability > 0 &&
+    Number.isFinite(memory.difficulty) && memory.difficulty >= 1 && memory.difficulty <= 10 &&
+    [1, 2, 3].includes(memory.state), 'Invalid FSRS review state.');
+  return memory;
+}
+
 function syncNormalizeData(op, current, snapshot) {
   const allowedFields = {
-    card: ['id', 'text', 'sentence', 'meaning', 'note', 'level', 'next_review', 'language', 'created_at', 'updated_at'],
+    card: ['id', 'text', 'sentence', 'translations', 'meaning', 'note', 'level', 'next_review', 'fsrs', 'language', 'created_at', 'updated_at'],
     document: ['id', 'document_date', 'title', 'html', 'video_url', 'audio_url', 'annotations', 'language', 'created_at', 'updated_at'],
     resource: ['id', 'name', 'url', 'type', 'language_id', 'language', 'legacy_language', 'topic', 'description', 'emoji', 'tag_ids', 'deck_ids', 'status', 'completed_at', 'rating', 'murmurs', 'paper_style', 'created_at', 'updated_at'],
     settings: ['id', 'schema_version', 'languages', 'groups', 'types', 'tags', 'decks', 'manual_order'],
@@ -1385,10 +1450,18 @@ function syncNormalizeData(op, current, snapshot) {
   if (op.entity === 'card') {
     data.text = syncText(value.text, 'text', Infinity, true);
     for (const key of ['sentence', 'meaning', 'note']) data[key] = syncText(value[key] ?? '', key, Infinity);
+    if (value.translations !== undefined) {
+      syncAssert(Array.isArray(value.translations), 'translations 必须是数组。');
+      data.translations = value.translations.map(pair => ({
+        text: syncText(pair?.text, 'translations.text', Infinity, true),
+        zh: syncText(pair?.zh, 'translations.zh', Infinity),
+      }));
+    }
     data.level = value.level ?? 0;
     syncAssert(Number.isSafeInteger(data.level) && data.level >= 0, 'level 必须为非负整数。');
     data.next_review = syncTime(value.next_review ?? now, null);
     syncAssert(data.next_review !== null, 'next_review 必须是有效日期。');
+    if (value.fsrs !== undefined) data.fsrs = syncReviewMemory(value.fsrs, data.next_review);
   } else if (op.entity === 'document') {
     syncAssert(/^[-_a-zA-Z0-9]+$/.test(op.id), '文档 id 格式无效。');
     const date = value.document_date;
@@ -1924,6 +1997,9 @@ export default {
     }
 
     const path = url.pathname;
+    if (path === '/api/practice/progress') {
+      return practiceProgress(request, env, identity.email, origin, allowedOrigin);
+    }
     if (path === "/api/session" && request.method === "GET") {
       const response = json({ authenticated: true, email: identity.email, expires_at: identity.expiresAt }, 200, origin, allowedOrigin);
       response.headers.set("Cache-Control", "no-store");

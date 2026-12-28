@@ -68,6 +68,7 @@
         <button class="active" data-view="editor">Editor</button>
         <button data-view="history">Documents <span class="count" id="archiveCount">0</span></button>
         <button data-view="cards">Flashcards <span class="count" id="cardListCount">0</span></button>
+        <button data-view="practice">Practice</button>
         <button data-view="daily-review" data-daily-review-control hidden>Today’s review <span class="count" id="dueCount">0</span></button>
       </div>
       <div class="side-section" data-daily-review-control hidden>
@@ -245,7 +246,7 @@
       <div class="editor-stage" id="editorStage">
         <article class="panel editor is-blank" id="editor" data-placeholder="Create a document to start writing.">
           <div class="editor-mount" id="editorMount"></div>
-          <div class="new-text-prompt" id="newTextPrompt"><strong>Start a document</strong>Write, then save selected words and sentences as cards.<br><button class="btn primary" type="button" id="newTextBtn">+ New document</button></div>
+          <div class="new-text-prompt" id="newTextPrompt"><strong>Start a document</strong><button class="btn primary" type="button" id="newTextBtn">+ New document</button></div>
         </article>
       </div>
       </div>
@@ -317,6 +318,7 @@
                 <label for="systemFont">System font</label>
                 <select id="systemFont" name="system_font">
                   <option value="hand">Kevin Sans</option>
+                  <option value="rounded">System Rounded</option>
                   <option value="nunito">Nunito</option>
                   <option value="sans">System Sans</option>
                   <option value="serif">Georgia</option>
@@ -586,6 +588,7 @@
           <div class="review-list" id="reviewList"></div>
         </article>
       </section>
+      <section id="practiceView" hidden aria-label="Practice"></section>
       <section class="daily-review-view" id="dailyReviewView" hidden aria-label="Today’s review">
         <article class="daily-review-page">
           <div class="daily-review-head"><div><h2>Today’s review</h2><p id="dailyReviewProgress" role="status" aria-live="polite">Prepare today’s review</p></div><div class="daily-review-tools"><label for="reviewExerciseMode">Practice type<select id="reviewExerciseMode" name="review_exercise_mode"><option value="card">Flashcards</option><option value="cloze">Sentence completion</option></select></label><label for="reviewBatchSize">Cards per group<select id="reviewBatchSize" name="review_batch_size"><option value="10">10 cards</option><option value="20">20 cards</option><option value="30">30 cards</option><option value="0">No limit</option></select></label><button class="btn" id="exitDailyReview" type="button">Exit review</button></div></div>
@@ -758,33 +761,26 @@
 </dialog>
 
 <!-- 复习页直接添加词卡 -->
-<dialog id="reviewCardDialog">
-  <form method="dialog" class="dialog-inner" id="reviewCardForm">
-    <h2 id="reviewCardDialogTitle">Add flashcard</h2>
-    <p id="reviewCardDialogDescription">Create a flashcard for a word or expression.</p>
-    <div class="field">
-      <label for="reviewCardLanguage">Language</label>
-      <select id="reviewCardLanguage" name="review_card_language"><option value="en">English</option><option value="nl">Dutch</option><option value="ja">Japanese</option></select>
+<dialog id="reviewCardDialog" aria-labelledby="reviewCardDialogTitle">
+  <form method="dialog" id="reviewCardForm" autocomplete="off">
+    <div class="study-card-heading">
+      <h2 id="reviewCardDialogTitle">Add flashcard</h2>
+      <select id="reviewCardLanguage" name="review_card_language" aria-label="Card language"><option value="en">English</option><option value="nl">Dutch</option><option value="ja">Japanese</option></select>
     </div>
-    <div class="field">
-      <label for="reviewCardText">Word or expression</label>
-      <input id="reviewCardText" name="review_card_text" required autocomplete="off" placeholder="e.g. to get the ball rolling…">
+    <div class="review-card-fields">
+      <fieldset>
+        <legend>Front</legend>
+        <div class="study-front-input">
+          <textarea id="reviewCardText" name="review_card_text" aria-label="Word or expression" required rows="1" autofocus placeholder="Word or expression"></textarea>
+          <textarea id="reviewCardSentence" name="review_card_sentence" aria-label="Original sentence and examples" rows="3" placeholder="Add a sentence or example…"></textarea>
+        </div>
+      </fieldset>
+      <label>Meaning<textarea id="reviewCardMeaning" name="review_card_meaning" rows="2" placeholder="Add a meaning…"></textarea></label>
+      <label>Note<textarea id="reviewCardNote" name="review_card_note" rows="4" placeholder="Usage, grammar or a memory cue…"></textarea></label>
     </div>
-    <div class="field">
-      <label for="reviewCardSentence">Full sentence (optional)</label>
-      <textarea id="reviewCardSentence" name="review_card_sentence" rows="2" autocomplete="off" placeholder="Write a full sentence using this expression…"></textarea>
-    </div>
-    <div class="field">
-      <label for="reviewCardMeaning">Chinese meaning (optional)</label>
-      <input id="reviewCardMeaning" name="review_card_meaning" autocomplete="off" placeholder="e.g. to start doing something…">
-    </div>
-    <div class="field">
-      <label for="reviewCardNote">Notes (optional)</label>
-      <textarea id="reviewCardNote" name="review_card_note" rows="2" autocomplete="off" placeholder="Usage, register, or memory cue…"></textarea>
-    </div>
-    <div class="dialog-actions">
-      <button class="btn" value="cancel" type="button" id="cancelReviewCard">Cancel</button>
-      <button class="btn primary" value="default" type="submit" id="saveReviewCard">Add flashcard</button>
+    <div class="study-actions">
+      <button type="button" id="cancelReviewCard">Cancel</button>
+      <button class="study-save" type="submit" id="saveReviewCard">Add flashcard</button>
     </div>
   </form>
 </dialog>
