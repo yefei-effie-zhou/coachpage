@@ -82,6 +82,19 @@ body[data-active-view] .app .layout { display: grid; grid-template-columns: var(
   body[data-active-view] .app .layout:has(> :where(.desk-right[hidden])) {
     grid-template-columns: var(--notebook-sidebar-width) minmax(0, 1fr);
   }
+  body[data-active-view="editor"] .layout:has(#notebookOutline:not([hidden])) {
+    grid-template-rows: auto 1fr;
+    row-gap: 20px;
+  }
+  body[data-active-view="editor"] #notebookRight:has(#notebookOutline:not([hidden])) {
+    display: contents;
+  }
+  body[data-active-view="editor"] #notebookOutline {
+    grid-area: 2 / 1;
+  }
+  body[data-active-view="editor"] .layout:has(#notebookOutline:not([hidden])) #mainContent {
+    grid-area: 1 / 2 / 3;
+  }
 }
 body:is([data-active-view="resources"], [data-active-view="resource-settings"]) .app .layout { grid-template-columns: minmax(0, 1fr); }
 .app #mainContent { padding: 0; min-width: 0; }

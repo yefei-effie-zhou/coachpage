@@ -167,6 +167,11 @@ test('Notebook rail stays fixed and editor and reader outlines follow real headi
   }, html);
   const links = page.locator('#notebookOutlineLinks button');
   await expect(links).toHaveText(['Understanding Society', '社会関係と vertrouwen', '建立信任 · Building trust', '社会関係と vertrouwen']);
+  const rail = await sidebar.boundingBox();
+  const outline = await page.locator('#notebookOutline').boundingBox();
+  expect(outline.x).toBeCloseTo(rail.x, 0);
+  expect(outline.width).toBeCloseTo(rail.width, 0);
+  expect(outline.y).toBeGreaterThan(rail.y + rail.height);
   await expect(links.nth(2)).toHaveAttribute('data-heading-level', '3');
   await links.nth(2).click();
   await expect(links.nth(2)).toHaveAttribute('aria-current', 'location');
