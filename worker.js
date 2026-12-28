@@ -198,16 +198,16 @@ async function handleTranslate(request, env, origin, allowedOrigin) {
   const requestBody = {
     model: env.DEEPSEEK_MODEL || "deepseek-v4-flash",
     thinking: { type: "disabled" },
-    max_tokens: 850,
+    max_tokens: 1200,
     response_format: { type: "json_object" },
     messages: [
       {
         role: "system",
-        content: `You teach ${languageLabel} to a Chinese-speaking learner. Reply with JSON only: {"english":"...","chinese":"...","context":"...","grammar":"...","example":"...","example_zh":"..."}.
+        content: `You teach ${languageLabel} to a Chinese-speaking learner. Reply with JSON only: {"english":"...","chinese":"...","context":"...","grammar":"...","examples":[{"text":"...","zh":"..."}]}.
 Give concise English and Chinese meanings; for English input, paraphrase in English.
 In context, translate the supplied full sentence into Simplified Chinese, or use an empty string if absent.
 In grammar, explain the selected text's role and key grammar in under 100 Chinese characters.
-Provide one short natural ${languageLabel} example using the expression, and its Chinese translation in example_zh.`,
+The examples array must contain exactly three distinct short, natural ${languageLabel} sentences using the expression in different situations. Do not repeat the original sentence. For each pair put the sentence in text and its Simplified Chinese translation in zh.`,
       },
       { role: "user", content: `Translate this ${task}: ${text}${sentenceContext ? `\nFull sentence context: ${sentenceContext}` : ""}` },
     ],
@@ -232,9 +232,18 @@ Provide one short natural ${languageLabel} example using the expression, and its
         const raw = String(payload.choices?.[0]?.message?.content || "").replace(/^```json\s*|\s*```$/g, "");
         const result = JSON.parse(raw);
         if (!result.english || !result.chinese) throw new Error("missing translation fields");
+        const examples = Array.isArray(result.examples) ? result.examples.map(pair => ({
+          text: typeof pair?.text === 'string' ? pair.text.trim() : '',
+          zh: typeof pair?.zh === 'string' ? pair.zh.trim() : '',
+        })) : [];
+        if (examples.length !== 3 || examples.some(pair => !pair.text || !pair.zh || pair.text === sentenceContext)
+            || new Set(examples.map(pair => pair.text)).size !== 3) {
+          throw new Error("expected three distinct translated examples");
+        }
         return json({
           english: result.english, chinese: result.chinese, grammar: result.grammar || "暂无额外语法说明。",
-          context: result.context || "", example: result.example || "", example_zh: result.example_zh || "",
+          context: result.context || "", examples,
+          example: examples[0].text, example_zh: examples[0].zh,
         }, 200, origin, allowedOrigin);
       }
     } catch (error) {

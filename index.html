@@ -609,10 +609,20 @@
         <button id="makeCard" type="button">Make card</button>
       </section>
       <form id="studyCardForm" hidden>
-        <h2>Make card</h2>
-        <label>Front<textarea id="studyFront" rows="2" required></textarea></label>
+        <div class="study-card-heading">
+          <h2>Make card</h2>
+          <select id="studyLanguage" aria-label="Card language">
+            <option value="nl">Dutch</option>
+            <option value="en">English</option>
+            <option value="ja">Japanese</option>
+          </select>
+        </div>
+        <fieldset>
+          <legend>Front</legend>
+          <textarea id="studyFront" aria-label="Word or expression" rows="1" required></textarea>
+          <textarea id="studySentence" aria-label="Original sentence and examples" rows="6" placeholder="Add a sentence or example…"></textarea>
+        </fieldset>
         <label>Meaning<textarea id="meaning" rows="2"></textarea></label>
-        <label>Original sentence<textarea id="studySentence" rows="3"></textarea></label>
         <label>Note<textarea id="note" rows="4"></textarea></label>
         <div class="study-actions">
           <button type="button" id="cancelCard">Cancel</button>

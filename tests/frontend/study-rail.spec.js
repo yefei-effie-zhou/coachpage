@@ -3,7 +3,12 @@ import { expect, test } from '@playwright/test';
 const sentence = 'Ik had zin in koffie, dus ik liep naar het café op de hoek.';
 const translation = {
   chinese: '当时想要，想来点……', english: 'felt like having', context: '我当时想喝咖啡，所以去了街角的咖啡馆。',
-  grammar: 'zin hebben in + 名词。had 是 hebben 的过去式。', example: 'Ik heb zin in thee.', example_zh: '我想喝茶。',
+  grammar: 'zin hebben in + 名词。had 是 hebben 的过去式。',
+  examples: [
+    { text: 'Ik heb zin in thee.', zh: '我想喝茶。' },
+    { text: 'Heb je zin in een wandeling?', zh: '你想去散步吗？' },
+    { text: 'Ze had zin in iets zoets.', zh: '她想吃点甜的。' },
+  ],
 };
 
 async function start(page) {
@@ -49,20 +54,29 @@ test('Explain, edit and save a card in the side rail without losing an annotatio
   expect(requests).toBe(0);
   await select(page);
   await page.locator('#openLanguageAssistant').click();
-  await expect(page.locator('#assistantResult')).toContainText(translation.example);
+  await expect(page.locator('#assistantResult li')).toHaveCount(3);
+  for (const [index, pair] of translation.examples.entries()) {
+    const item = page.locator('#assistantResult li').nth(index);
+    await expect(item).toContainText(pair.text);
+    await expect(item).toContainText(pair.zh);
+  }
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   const rail = page.locator('#languageAssistant');
   const workspace = await page.locator('#workspace').boundingBox();
   expect((await rail.boundingBox()).x).toBeGreaterThan(workspace.x + workspace.width);
   await page.screenshot({ path: info.outputPath('explain.png') });
   await page.locator('#makeCard').click();
-  await expect(page.locator('#studySentence')).toHaveValue(sentence);
+  const front = [sentence, ...translation.examples.map(pair => pair.text)].join('\n');
+  await expect(page.locator('#studySentence')).toHaveValue(front);
+  await expect(page.locator('#studyLanguage')).toHaveValue('nl');
   await expect(page.locator('#meaning')).toHaveValue(translation.chinese);
   await page.screenshot({ path: info.outputPath('card.png') });
+  await page.locator('#studyLanguage').selectOption('en');
   await page.locator('#meaning').fill('Wanted coffee');
   await page.locator('#backToExplain').click();
   await page.locator('#makeCard').click();
   await expect(page.locator('#meaning')).toHaveValue('Wanted coffee');
+  await expect(page.locator('#studyLanguage')).toHaveValue('en');
   expect(requests).toBe(1);
   await page.locator('#addItem').click();
   await expect(rail).toBeHidden();
@@ -80,6 +94,10 @@ test('Explain, edit and save a card in the side rail without losing an annotatio
   await expect(page.locator('#editor [data-item]')).toHaveText('had zin in');
   await page.locator('[data-view="cards"]').click();
   await expect(page.locator('#reviewView')).toContainText('had zin in');
+  await expect(page.locator('.flashcard-language')).toHaveText('English');
+  await expect(page.locator('.flashcard-body span')).toHaveText(front);
+  await page.locator('.flashcard-body').click();
+  await expect(page.locator('.flashcard-answer')).toContainText(translation.examples[2].zh);
 });
 
 test('an older explanation cannot overwrite a newer selection or its card', async ({ page }) => {
@@ -98,11 +116,21 @@ test('an older explanation cannot overwrite a newer selection or its card', asyn
   await expect(page.locator('#makeCard')).toBeDisabled();
   await select(page);
   await page.locator('#openLanguageAssistant').click();
-  await expect(page.locator('#assistantResult')).toContainText(translation.example);
+  await expect(page.locator('#assistantResult')).toContainText(translation.examples[0].text);
   finish();
   await page.locator('#makeCard').click();
   await expect(page.locator('#studyFront')).toHaveValue('had zin in');
   await expect(page.locator('#meaning')).toHaveValue(translation.chinese);
+});
+
+test('a standalone expression does not repeat itself as the original sentence', async ({ page }) => {
+  await page.route('**/api/translate', route => route.fulfill({ json: translation }));
+  await start(page);
+  await page.locator('#editorMount .tiptap').fill('had zin in');
+  await select(page);
+  await page.locator('#openLanguageAssistant').click();
+  await page.locator('#makeCard').click();
+  await expect(page.locator('#studySentence')).toHaveValue(translation.examples.map(pair => pair.text).join('\n'));
 });
 
 test('narrow screen supports retry and legacy translations without a modal', async ({ page }, info) => {

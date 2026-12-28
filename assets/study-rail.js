@@ -19,9 +19,12 @@ async function translate(url, { text, sentence, language }, signal) {
   const english = field(result.english || result.en);
   const chinese = field(result.chinese || result.zh);
   if (!english && !chinese) throw new Error('Missing translation');
+  const pairs = Array.isArray(result.examples) ? result.examples : [{ text: result.example, zh: result.example_zh }];
+  const examples = pairs.map(pair => ({ text: field(pair?.text), zh: field(pair?.zh) }))
+    .filter(pair => pair.text).slice(0, 3);
   return {
     english, chinese, grammar: field(result.grammar || result.grammar_analysis),
-    context: field(result.context), example: field(result.example), exampleZh: field(result.example_zh),
+    context: field(result.context), examples,
   };
 }
 
@@ -104,7 +107,8 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     if (CSS.highlights) CSS.highlights.set('study-selection', new Highlight(domRange(current)));
     rail.hidden = false;
     $('assistantSelection').textContent = $('studyFront').value = text;
-    $('studySentence').value = sentence;
+    $('studyLanguage').value = selection.language;
+    $('studySentence').value = sentence === text ? '' : sentence;
     $('meaning').value = $('note').value = '';
     comment.value = note?.attrs.comment || '';
     $('deleteAnnotation').hidden = !note;
@@ -114,11 +118,11 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     else mode(name);
   }
 
-  function showResult({ english, chinese, context, grammar, example, exampleZh }) {
+  function showResult({ english, chinese, context, grammar, examples }) {
     result.replaceChildren();
     for (const [label, ...lines] of [
       ['', chinese, english], ['In context', context || current.sentence],
-      ['Grammar', grammar], ['Example', example, exampleZh],
+      ['Grammar', grammar],
     ]) {
       if (!lines.some(Boolean)) continue;
       const block = document.createElement('div');
@@ -134,8 +138,31 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
       }
       result.append(block);
     }
+    if (examples.length) {
+      const block = document.createElement('div');
+      const heading = document.createElement('h3');
+      heading.textContent = examples.length === 1 ? 'Example' : 'Examples';
+      const list = document.createElement('ol');
+      for (const { text, zh } of examples) {
+        const item = document.createElement('li');
+        item.textContent = text;
+        if (zh) {
+          const translation = document.createElement('p');
+          translation.lang = 'zh';
+          translation.textContent = zh;
+          item.append(translation);
+        }
+        list.append(item);
+      }
+      block.append(heading, list);
+      result.append(block);
+    }
+    // The review screen displays text and sentence together before revealing the answer.
+    const original = $('studySentence').value;
+    $('studySentence').value = [original, ...examples.map(pair => pair.text)].filter(Boolean).join('\n');
     $('meaning').value = chinese || english;
-    $('note').value = [chinese && english, grammar].filter(Boolean).join('\n');
+    $('note').value = [chinese && english, grammar, original && context, ...examples.map(pair => pair.zh)]
+      .filter(Boolean).join('\n');
   }
 
   async function explain() {
@@ -184,7 +211,7 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     const now = new Date().toISOString();
     session.saving = $('addItem').disabled = true;
     const saved = await saveCard({
-      id, text, sentence: $('studySentence').value.trim(), language: session.language,
+      id, text, sentence: $('studySentence').value.trim(), language: $('studyLanguage').value,
       meaning: $('meaning').value.trim(), note: $('note').value.trim(),
       level: 0, created_at: now, next_review: now,
     });
