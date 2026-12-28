@@ -101,6 +101,20 @@ body:is([data-active-view="resources"], [data-active-view="resource-settings"]) 
 .app .side { min-height: 0; padding: 20px 13px; background-color: var(--desk-rail); }
 body:is([data-active-view="resources"], [data-active-view="resource-settings"]) .app .side { display: none !important; }
 .app .side .nav button { border: 0; border-radius: 0; line-height: 1.3; }
+@media (min-width: 701px) {
+  .app .side .nav {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    overflow: visible;
+  }
+  .app .side .nav button {
+    width: 100%;
+    min-width: 0;
+    justify-content: space-between;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 .app .side h2, .desk-browse h2, .desk-outline h2, #flashcardPanel h2 { font: 700 17px var(--desk-type); }
 [data-daily-review-control][hidden] { display: none !important; }
 .app #mainContent > :not(#resourcesView) {

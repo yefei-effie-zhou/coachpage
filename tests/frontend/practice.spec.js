@@ -167,11 +167,47 @@ test('a large collection is capped for daily review but free practice samples wi
   await expect(view.locator('progress')).toHaveAttribute('max', '50');
 });
 
-test('recognition hints leave one answer button and keyboard actions respect typing', async ({ page }, info) => {
+test('recognition shows numbered sentences then reveals each translation, meaning and notes', async ({ page }, info) => {
+  const meaning = 'to be scammed by fake advertisements';
+  const sentences = ['Veel mensen worden opgelicht door nepadvertenties op sociale media.', 'Mijn vriend is opgelicht toen hij online een telefoon kocht.'];
+  const translations = ['Many people are scammed by fake advertisements on social media.', 'My friend was scammed when he bought a phone online.'];
+  const note = 'Vocabulary:\n- oplichten — to scam, to defraud\n- opgelicht worden — to be scammed\n- nep — fake\n- de advertentie — advertisement\n- de nepadvertentie — fake advertisement';
+  await seed(page, 'opgelicht worden door nepadvertenties', meaning, sentences.join('\n'));
+  await page.goto('/?view=cards');
+  await page.locator('.flashcard-menu summary').click();
+  await page.locator('[data-review-edit]').click();
+  const dialog = page.locator('#reviewCardDialog');
+  for (const [i, text] of translations.entries()) await dialog.getByLabel(`Translation ${i + 1}`).fill(text);
+  await page.locator('#reviewCardNote').fill(note);
+  await page.locator('#saveReviewCard').click();
+  await expect(dialog).toBeHidden();
+  await page.locator('[data-view="practice"]').click();
+  const view = page.locator('#practiceView');
+  await view.getByText(/Learn new words/).click();
+  await expect(view.locator('ol li')).toHaveText(sentences);
+  await expect(view.locator('ol')).toHaveCSS('list-style-type', 'decimal');
+  await expect(view).not.toContainText(meaning);
+  await expect(view).not.toContainText(translations[0]);
+  await expect(view).not.toContainText('Vocabulary');
+  await page.keyboard.press('Enter');
+  await expect(view.locator('ol li small')).toHaveText(translations);
+  await expect(view.locator('.pr-gloss')).toHaveText(meaning);
+  await expect(view.locator('.pr-gloss')).toHaveCSS('color', 'rgb(52, 100, 78)');
+  await expect(view.locator('.pr-note')).toHaveText(note);
+  await view.screenshot({ path: info.outputPath('recognition.png') });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.reload();
+  await view.getByText(/Continue practice/).click();
+  await expect(view.locator('ol li small')).toHaveText(translations);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test('recognition shows all examples without a hint and keyboard actions respect typing', async ({ page }, info) => {
   await seed(page);
   const view = page.locator('#practiceView');
   await view.getByText(/Learn new words/).click();
-  await page.keyboard.press('Shift+Enter');
+  await expect(view.getByText('Show hint')).toHaveCount(0);
+  await expect(view.locator('ol li')).toHaveCount(2);
   await expect(view.getByRole('button', { name: 'Show answer', exact: true })).toHaveCount(1);
   await expect(view.getByRole('status')).toContainText('Mag ik de rekening');
   await view.screenshot({ path: info.outputPath('hint.png') });

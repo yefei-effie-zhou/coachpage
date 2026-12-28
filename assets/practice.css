@@ -149,6 +149,35 @@
 #practiceView .pr-stage input:focus-visible { outline: none; box-shadow: 0 2px var(--desk-link); }
 #practiceView .pr-answer { font: 18px/1.65 var(--raven-content-font); }
 #practiceView .pr-answer b { color: var(--desk-link); }
+#practiceView .pr-stage:has(.pr-recall) .pr-word { font-size: clamp(24px, 3vw, 30px); }
+#practiceView .pr-recall {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  gap: 18px;
+}
+#practiceView .pr-recall [data-user-content] { white-space: pre-wrap; }
+#practiceView .pr-gloss { margin-top: -10px; color: #34644e; font-weight: 500; }
+#practiceView .pr-recall ol {
+  width: 100%;
+  margin: 0;
+  padding-inline-start: 25px;
+  text-align: start;
+  font-size: 17px;
+  line-height: 1.5;
+}
+#practiceView .pr-recall li { padding-inline-start: 5px; }
+#practiceView .pr-recall li + li { margin-top: 10px; }
+#practiceView .pr-recall li::marker { color: #926639; font-weight: 700; }
+#practiceView .pr-recall li small { margin-top: 3px; color: #50655d; }
+#practiceView .pr-note {
+  width: 100%;
+  text-align: start;
+  border-inline-start: 2px solid #b57f53;
+  padding-inline-start: 14px;
+  font-size: 15px;
+}
 #practiceView .pr-settings fieldset {
   min-width: 0;
   margin: 22px 0 0;

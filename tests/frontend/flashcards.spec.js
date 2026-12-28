@@ -86,6 +86,15 @@ test('flashcard visual views and independent controls', async ({ page, baseURL }
   await expect(rail.getByRole('heading', { name: 'Collection', exact: true })).toHaveCount(0);
   await expect(rail.locator('[data-view="editor"]')).toHaveCSS('border-bottom-width', '0px');
   await rail.screenshot({ path: test.info().outputPath('notebook-sidebar.png') });
+  for (const width of [920, 768, 701]) {
+    await page.setViewportSize({ width, height: 840 });
+    const nav = rail.locator('.nav');
+    await expect(nav).toHaveCSS('display', 'grid');
+    expect(await nav.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const buttons = await nav.locator('button:visible').evaluateAll(items => items.map(el => el.getBoundingClientRect().top));
+    expect(new Set(buttons).size).toBe(buttons.length);
+    if (width === 920) await rail.screenshot({ path: test.info().outputPath('narrow-sidebar.png') });
+  }
   await page.reload();
   await page.setViewportSize({ width: 390, height: 800 });
   await page.getByRole('button', { name: 'Card view', exact: true }).click();

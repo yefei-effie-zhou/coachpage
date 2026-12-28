@@ -278,6 +278,16 @@ export function createPractice(root, { cards, due, reviewLogFor, localDayKey, sh
     question();
   }
 
+  function recognition(card, revealed = false) {
+    const lines = cardSentences(card);
+    return `${revealed && card.meaning ? `<div class="pr-gloss">${content(card.meaning)}</div>` : ''}
+      ${lines.length ? `<ol>${lines.map(({ text, zh }) =>
+        `<li>${content(text)}${revealed && zh ? `<small>${content(zh)}</small>` : ''}</li>`).join('')}</ol>` : ''}
+      ${revealed && card.note ? `<div class="pr-note">${content(card.note)}</div>` : ''}
+      ${revealed && !card.meaning && !card.note && !lines.some(line => line.zh) ? '<small>No definition saved</small>' : ''}
+      <button data-act="play">▶ Play word</button>`;
+  }
+
   function question() {
     screen = 'question';
     const s = session, { card, steps, context } = s.current, step = steps[0];
@@ -286,14 +296,15 @@ export function createPractice(root, { cards, due, reviewLogFor, localDayKey, sh
     const promptClass = step === 'context' ? 'pr-context' : step === 'spell' ? 'pr-meaning' : 'pr-word';
     const translation = step === 'context' && card.meaning?.trim() && !shortGloss(card) &&
       !normalize(card.meaning).includes(normalize(card.text));
-    const hint = step !== 'recall' || card.sentence?.trim() ? '<button data-act="hint">Show hint</button>' : '';
+    const hint = step !== 'recall' ? '<button data-act="hint">Show hint</button>' : '';
     root.innerHTML = `<div class="pr-row">${back}<small>${languageName(card.language)} · ${s.index + 1} / ${s.total}</small></div>
       <progress aria-label="Round progress" value="${s.index + 1}" max="${s.total}"></progress>
       <div class="pr-stage"><small>${modes[step]}</small>
         <div class="${promptClass}">${prompt}</div>
         ${translation ? `<small class="pr-translation">${content(card.meaning)}</small>` : ''}
         ${step === 'recall' ? '' : '<input aria-label="Your answer" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type your answer">'}
-        <div class="pr-answer" role="status" hidden></div>
+        ${step === 'recall' ? `<div class="pr-answer pr-recall" role="status">${recognition(card)}</div>` :
+          '<div class="pr-answer" role="status" hidden></div>'}
       </div>${actions(hint, step === 'recall' ? primary('show', 'Show answer') : primary('check', 'Check answer'))}`;
     (find('input') || find('.pr-main')).focus({ preventScroll: true });
   }
@@ -327,6 +338,12 @@ export function createPractice(root, { cards, due, reviewLogFor, localDayKey, sh
     }
     screen = 'answer';
     if (!restored) checkpoint(input ? (correct ? 'correct' : 'incorrect') : 'revealed');
+    if (s.steps[0] === 'recall') {
+      answer.innerHTML = recognition(card, true);
+      find('.pr-foot').outerHTML = actions('<button data-act="miss">Forgot</button>', primary('continue', 'I knew it →'));
+      find('.pr-main').focus({ preventScroll: true });
+      return;
+    }
     const sentence = s.context?.line || card.sentence?.split('\n')[0];
     const zh = cardSentences(card).find(line => line.text === sentence)?.zh;
     answer.hidden = false;
@@ -334,8 +351,7 @@ export function createPractice(root, { cards, due, reviewLogFor, localDayKey, sh
       ${s.steps[0] === 'spell' || find('.pr-translation') ? '' : `<div>${content(card.meaning || card.note || 'No definition saved')}</div>`}
       ${sentence ? `<div>${content(sentence)}${zh && zh !== card.meaning ? `<small class="card-translation">${content(zh)}</small>` : ''}</div>` : ''}
       ${s.steps[0] === 'listen' ? '' : '<button data-act="play">▶ Play word</button>'}`;
-    find('.pr-foot').outerHTML = input ? actions('', primary('continue', 'Continue →')) :
-      actions('<button data-act="miss">Forgot</button>', primary('continue', 'I knew it →'));
+    find('.pr-foot').outerHTML = actions('', primary('continue', 'Continue →'));
     find('.pr-main').focus({ preventScroll: true });
   }
 
@@ -433,15 +449,10 @@ export function createPractice(root, { cards, due, reviewLogFor, localDayKey, sh
         const card = session.current.card;
         const hint = find('.pr-answer');
         hint.hidden = false;
-        hint.textContent = find('input') ? `${Array.from(card.text)[0]}…` : card.sentence?.split('\n')[0] || languageName(card.language);
-        if (find('input')) {
-          button.dataset.act = 'show';
-          button.firstChild.textContent = 'Show answer ';
-          find('input').focus({ preventScroll: true });
-        } else {
-          button.remove();
-          find('.pr-main').focus({ preventScroll: true });
-        }
+        hint.textContent = `${Array.from(card.text)[0]}…`;
+        button.dataset.act = 'show';
+        button.firstChild.textContent = 'Show answer ';
+        find('input').focus({ preventScroll: true });
         return;
       }
       case 'show': return reveal(true);
