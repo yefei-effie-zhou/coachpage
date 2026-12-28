@@ -331,14 +331,14 @@ if (!FEATURES.conversation) {
 
   function applyNoteFont(value) {
     noteFont.value = value;
-    if (!noteFont.value) noteFont.value = 'hand';
+    if (!noteFont.value) noteFont.value = 'nunito';
     document.body.dataset.noteFont = noteFont.value;
   }
 
   try {
     applyNoteFont(localStorage.getItem(noteFontKey));
   } catch {
-    applyNoteFont('hand');
+    applyNoteFont('nunito');
   }
   noteFont.onchange = () => {
     const previous = document.body.dataset.noteFont;

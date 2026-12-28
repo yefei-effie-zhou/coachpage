@@ -195,11 +195,11 @@ test('compact white document rows fit desktop and mobile', async ({ page, baseUR
   const fonts = await page.evaluate(() => [...document.fonts]
     .filter(face => face.status === 'loaded')
     .map(face => face.family.replace(/^["']|["']$/g, '')));
-  expect(fonts).toEqual(expect.arrayContaining(['Source Sans 3 Variable', 'Noto Sans SC Variable', 'Noto Sans JP Variable']));
+  expect(fonts).toEqual(expect.arrayContaining(['Nunito Variable', 'Noto Sans SC Variable', 'Noto Sans JP Variable']));
   await page.screenshot({ path: testInfo.outputPath('documents-typography-desktop.png') });
 
   await page.getByRole('button', { name: 'Grid view' }).click();
-  await expect(row.locator('.archive-name')).toHaveCSS('font-family', /Source Sans 3 Variable/);
+  await expect(row.locator('.archive-name')).toHaveCSS('font-family', /Nunito Variable/);
   await page.getByRole('button', { name: 'List view' }).click();
 
   for (const width of [390, 320]) {

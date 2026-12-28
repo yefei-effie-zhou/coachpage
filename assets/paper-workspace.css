@@ -1,4 +1,4 @@
-@import "@fontsource-variable/source-sans-3";
+@import "@fontsource-variable/nunito";
 @import "@fontsource-variable/noto-sans-sc";
 @import "@fontsource-variable/noto-sans-jp";
 
@@ -130,7 +130,8 @@ body:is([data-active-view="resources"], [data-active-view="resource-settings"]) 
 .app .editor { font-size: 16px; line-height: 1.8; padding-inline: 0; background: transparent; }
 .app .editor-mount { min-width: 0; overflow-wrap: anywhere; }
 .app .editor, .app .archive-transcript, .app .context-passage p,
-#workspace #editorMount, .note-font-preview { font-family: var(--note-text-font, var(--desk-type)) !important; }
+#workspace #editorMount, .note-font-preview { font-family: var(--note-text-font, var(--raven-content-font)) !important; }
+body[data-note-font="hand"] { --note-text-font: var(--desk-type); }
 body[data-note-font="sans"] { --note-text-font: system-ui, "PingFang SC", "Hiragino Sans", sans-serif; }
 body[data-note-font="serif"] { --note-text-font: Georgia, "Songti SC", "Hiragino Mincho ProN", serif; }
 body[data-note-font="mono"] { --note-text-font: ui-monospace, "PingFang SC", "Hiragino Sans", monospace; }
@@ -288,7 +289,7 @@ body[data-active-view] .app .btn.primary:hover { background-color: #edb391; }
   --file-select-column: 0px;
   --file-menu-column: 36px;
   --file-row-hover: #eef6ef;
-  --file-content-font: "Source Sans 3 Variable", "Noto Sans SC Variable", "Noto Sans JP Variable", "PingFang SC", "Hiragino Sans", sans-serif;
+  --file-content-font: var(--raven-content-font);
   --file-preview-ink: #485650;
   --file-meta-ink: #4f5e57;
   gap: 12px;

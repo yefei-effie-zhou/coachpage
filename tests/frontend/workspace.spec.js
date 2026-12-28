@@ -512,7 +512,7 @@ test('Note font persists, scope links work, and media controls open', async ({ p
   await expect(page.locator('#noteFont')).toHaveValue('serif');
   await page.locator('[data-view="editor"]').click();
   await expect(page.locator('.tiptap')).toHaveCSS('font-family', /Georgia/);
-  await expect(page.locator('#docTitle')).toHaveCSS('font-family', /Source Sans 3 Variable/);
+  await expect(page.locator('#docTitle')).toHaveCSS('font-family', /Kevin Sans/);
   await page.locator('#openMediaBtn').click();
   await expect(page.locator('#mediaSwitcher')).toBeVisible();
   await page.locator('#showAudioMedia').click();

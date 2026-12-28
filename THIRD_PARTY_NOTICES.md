@@ -25,7 +25,7 @@ Copyright (c) 2026 Looseleaf contributors. The MIT notices ship with the
 
 ## Documents content fonts
 
-Source Sans 3, Noto Sans SC, and Noto Sans JP are distributed as Unicode-subset
+Nunito, Noto Sans SC, and Noto Sans JP are distributed as Unicode-subset
 variable WOFF2 files from Fontsource. Their copyright notices and SIL Open Font
 License 1.1 texts ship with Raven in [the font license file](public/documents-font-licenses.txt).
 

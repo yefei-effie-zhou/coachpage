@@ -55,6 +55,14 @@ test('Explain and save a flashcard from the simplified selection menu', async ({
   }
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   const rail = page.locator('#languageAssistant');
+  for (const selector of ['#editorMount .tiptap p', '#assistantSelection', '#assistantResult li:first-child']) {
+    await expect(page.locator(selector)).toHaveCSS('font-family', /Nunito Variable/);
+  }
+  for (const selector of ['#docTitle', '.side .nav button.active', '#makeCard']) {
+    await expect(page.locator(selector)).toHaveCSS('font-family', /Kevin Sans/);
+    await expect(page.locator(selector)).toHaveCSS('font-weight', '700');
+  }
+  await page.evaluate(() => document.fonts.ready);
   const workspace = await page.locator('#workspace').boundingBox();
   expect((await rail.boundingBox()).x).toBeGreaterThan(workspace.x + workspace.width);
   await page.screenshot({ path: info.outputPath('explain.png') });
@@ -80,6 +88,7 @@ test('Explain and save a flashcard from the simplified selection menu', async ({
   await expect(page.locator('#reviewView')).toContainText('had zin in');
   await expect(page.locator('.flashcard-language')).toHaveText('English');
   await expect(page.locator('.flashcard-body span')).toHaveText(front);
+  await expect(page.locator('.flashcard-body span')).toHaveCSS('font-family', /Nunito Variable/);
   await page.locator('.flashcard-body').click();
   await expect(page.locator('.flashcard-answer')).toContainText(translation.examples[2].zh);
 });
