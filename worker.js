@@ -196,19 +196,27 @@ async function handleTranslate(request, env, origin, allowedOrigin) {
 
   const languageLabel = language === "ja" ? "Japanese" : language === "en" ? "English" : "Dutch";
   const task = `${languageLabel} ${mode === "phrase" ? "phrase" : "word"}`;
+  const morphology = {
+    nl: 'Dutch: use the joined infinitive for separable verbs (opgelicht → oplichten); give present singular/plural, past singular/plural, perfect with auxiliary, and mark separability. For common nouns give the singular with de/het. Example: had zin in → zin hebben in.',
+    en: 'English: use bare infinitives, keeping phrasal particles; give third-person singular, past, past participle and -ing forms. Use singular count nouns.',
+    ja: 'Japanese: use dictionary forms, retaining normal Japanese spelling. For verbs give the verb group, ます, て, た and negative forms.',
+  }[language];
   const requestBody = {
     model: env.DEEPSEEK_MODEL || "deepseek-v4-flash",
     thinking: { type: "disabled" },
-    max_tokens: 1200,
+    max_tokens: 1600,
     response_format: { type: "json_object" },
     messages: [
       {
         role: "system",
-        content: `You teach ${languageLabel} to a Chinese-speaking learner. Reply with JSON only: {"english":"...","chinese":"...","context":"...","grammar":"...","examples":[{"text":"...","zh":"..."}]}.
-Give concise English and Chinese meanings; for English input, paraphrase in English.
+        content: `You teach ${languageLabel} to a Chinese-speaking learner. Reply with JSON only: {"english":"...","chinese":"...","context":"...","grammar":"...","card":{"lemma":"...","meaning":"...","english":"...","forms":"..."},"examples":[{"text":"...","zh":"..."}]}.
+Give concise English and Chinese meanings for the selection as used in context; for English input, paraphrase in English.
 In context, translate the supplied full sentence into Simplified Chinese, or use an empty string if absent.
-In grammar, explain the selected text's role and key grammar in under 100 Chinese characters.
-The examples array must contain exactly three distinct short, natural ${languageLabel} sentences using the expression in different situations. Do not repeat the original sentence. For each pair put the sentence in text and its Simplified Chinese translation in zh.`,
+In grammar, identify the selected form, its role and key grammar in under 100 Chinese characters.
+For card.lemma return only the ${languageLabel} dictionary headword or canonical full expression in the same sense. Preserve fixed expressions, particles, prepositions and complements; normalize the verb within a phrase. Use base adjectives. Keep whole sentences, proper names and uncertain selections unchanged.
+${morphology}
+card.meaning and card.english are short Simplified Chinese and English glosses of the lemma, not the inflected selection. card.forms is one string with a separate line per conjugation, labeled in Simplified Chinese, for the main verb of a verb or verb phrase. Otherwise use an empty string.
+The examples array must contain exactly three distinct short, natural ${languageLabel} sentences using the expression in different situations with natural inflections. Do not repeat the original sentence. For each pair put the sentence in text and its Simplified Chinese translation in zh.`,
       },
       { role: "user", content: `Translate this ${task}: ${text}${sentenceContext ? `\nFull sentence context: ${sentenceContext}` : ""}` },
     ],
@@ -241,8 +249,14 @@ The examples array must contain exactly three distinct short, natural ${language
             || new Set(examples.map(pair => pair.text)).size !== 3) {
           throw new Error("expected three distinct translated examples");
         }
+        const card = result.card;
+        if (typeof card?.lemma !== 'string' || !card.lemma.trim() || /[\r\n]/.test(card.lemma.trim()) ||
+            typeof card.meaning !== 'string' || !card.meaning.trim() || typeof card.forms !== 'string' ||
+            typeof result.grammar !== 'string' || !result.grammar.trim()) throw new Error('missing card or grammar fields');
         return json({
-          english: result.english, chinese: result.chinese, grammar: result.grammar || "暂无额外语法说明。",
+          english: result.english, chinese: result.chinese, grammar: result.grammar.trim(),
+          card: { lemma: card.lemma.trim(), meaning: card.meaning.trim(), forms: card.forms.trim(),
+            english: typeof card.english === 'string' ? card.english.trim() : '' },
           context: result.context || "", examples,
           example: examples[0].text, example_zh: examples[0].zh,
         }, 200, origin, allowedOrigin);

@@ -1,5 +1,5 @@
 import { practiceDefaults, practiceRanges, practiceSettings } from './review-scheduler.js';
-import { cardSentences } from './card-sentences.js';
+import { cardSentences, sentenceSpeaker } from './card-sentences.js';
 
 const modes = {
   mixed: 'Mixed practice', recall: 'Recognition', listen: 'Listening',
@@ -281,8 +281,8 @@ export function createPractice(root, { cards, due, reviewLogFor, localDayKey, sh
   function recognition(card, revealed = false) {
     const lines = cardSentences(card);
     return `${revealed && card.meaning ? `<div class="pr-gloss">${content(card.meaning)}</div>` : ''}
-      ${lines.length ? `<ol>${lines.map(({ text, zh }) =>
-        `<li>${content(text)}${revealed && zh ? `<small>${content(zh)}</small>` : ''}</li>`).join('')}</ol>` : ''}
+      ${lines.length ? `<ol>${lines.map(({ text, zh }, i) =>
+        `<li>${content(text)}${sentenceSpeaker(i)}${revealed && zh ? `<small>${content(zh)}</small>` : ''}</li>`).join('')}</ol>` : ''}
       ${revealed && card.note ? `<div class="pr-note">${content(card.note)}</div>` : ''}
       ${revealed && !card.meaning && !card.note && !lines.some(line => line.zh) ? '<small>No definition saved</small>' : ''}
       <button data-act="play">▶ Play word</button>`;
@@ -344,12 +344,13 @@ export function createPractice(root, { cards, due, reviewLogFor, localDayKey, sh
       find('.pr-main').focus({ preventScroll: true });
       return;
     }
-    const sentence = s.context?.line || card.sentence?.split('\n')[0];
-    const zh = cardSentences(card).find(line => line.text === sentence)?.zh;
+    const lines = cardSentences(card);
+    const index = s.context ? lines.findIndex(line => line.text === s.context.line) : 0;
+    const { text: sentence, zh } = lines[index] || {};
     answer.hidden = false;
     answer.innerHTML = `${input ? `<b>${correct ? 'Correct' : 'Answer'} · ${content(card.text)}</b>` : ''}
       ${s.steps[0] === 'spell' || find('.pr-translation') ? '' : `<div>${content(card.meaning || card.note || 'No definition saved')}</div>`}
-      ${sentence ? `<div>${content(sentence)}${zh && zh !== card.meaning ? `<small class="card-translation">${content(zh)}</small>` : ''}</div>` : ''}
+      ${sentence ? `<div class="pr-example">${content(sentence)}${sentenceSpeaker(index)}${zh && zh !== card.meaning ? `<small class="card-translation">${content(zh)}</small>` : ''}</div>` : ''}
       ${s.steps[0] === 'listen' ? '' : '<button data-act="play">▶ Play word</button>'}`;
     find('.pr-foot').outerHTML = actions('', primary('continue', 'Continue →'));
     find('.pr-main').focus({ preventScroll: true });
@@ -441,6 +442,10 @@ export function createPractice(root, { cards, due, reviewLogFor, localDayKey, sh
       case 'fresh': case 'due': return start(action, plan()[action], 'daily');
       case 'difficult': return start(action, plan().difficult, 'mixed');
       case 'retry': return start('retry', session.missed, session.exercise, session.errors);
+      case 'play-sentence': {
+        const card = session.current.card;
+        return speak(cardSentences(card)[button.dataset.sentenceIndex]?.text, button, card.language);
+      }
       case 'play': {
         const card = session.current.card;
         return speak(card.text, button, card.language);

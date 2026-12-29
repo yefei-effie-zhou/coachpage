@@ -1,5 +1,5 @@
 import './study-rail.css';
-import { sentenceEditor } from './card-sentences.js';
+import { sentenceEditor, sentenceSpeaker } from './card-sentences.js';
 
 async function translate(url, { text, sentence, language }, signal) {
   const response = await fetch(url, {
@@ -24,6 +24,8 @@ async function translate(url, { text, sentence, language }, signal) {
     .filter(pair => pair.text).slice(0, 3);
   return {
     english, chinese, grammar: field(result.grammar || result.grammar_analysis),
+    lemma: field(result.card?.lemma), forms: field(result.card?.forms),
+    cardMeaning: field(result.card?.meaning), cardEnglish: field(result.card?.english),
     context: field(result.context), examples,
   };
 }
@@ -32,7 +34,7 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
   const $ = id => document.getElementById(id);
   const rail = $('languageAssistant');
   const result = $('assistantResult');
-  const sentences = sentenceEditor($('studySentence'));
+  const sentences = sentenceEditor($('studySentence'), speakSentence, () => $('studyLanguage').value);
   const compact = matchMedia('(max-width: 1080px)');
   let pending, current;
 
@@ -105,7 +107,7 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     explain();
   }
 
-  function showResult({ english, chinese, context, grammar, examples }) {
+  function showResult({ english, chinese, context, grammar, examples, lemma, forms, cardMeaning, cardEnglish }) {
     result.replaceChildren();
     for (const [label, ...lines] of [
       ['', chinese, english], ['In context', context || current.sentence],
@@ -133,6 +135,8 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
       for (const { text, zh } of examples) {
         const item = document.createElement('li');
         item.textContent = text;
+        item.insertAdjacentHTML('beforeend', sentenceSpeaker(list.children.length));
+        item.querySelector('button').onclick = event => speakSentence(text, event.currentTarget, current.language);
         if (zh) {
           const translation = document.createElement('p');
           translation.lang = 'zh';
@@ -146,8 +150,10 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     }
     const original = current.sourceSentence;
     sentences.set(original ? [{ text: original, zh: context }, ...examples] : examples);
-    $('meaning').value = chinese || english;
-    $('note').value = [chinese && english, grammar]
+    $('studyFront').value = lemma || current.text;
+    $('meaning').value = cardMeaning || chinese || english;
+    $('note').value = [cardEnglish || (chinese && english),
+      lemma && lemma !== current.text && `原文形式：${current.text}`, forms, grammar]
       .filter(Boolean).join('\n');
   }
 

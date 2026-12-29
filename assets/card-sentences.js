@@ -1,3 +1,9 @@
+import { toolbarIcon } from './toolbar-icons.js';
+
+export function sentenceSpeaker(index) {
+  return `<button type="button" class="sentence-speaker" data-act="play-sentence" data-sentence-index="${index}" aria-label="Play sentence ${index + 1}" title="Play sentence ${index + 1}">${toolbarIcon('volume-2')}</button>`;
+}
+
 // Keep sentence plain for speech, search and cloze. Never attach a stale
 // translation to a different sentence after an edit by an older client.
 export function cardSentences(card) {
@@ -7,7 +13,7 @@ export function cardSentences(card) {
   }).filter(pair => pair.text.trim());
 }
 
-export function sentenceEditor(first) {
+export function sentenceEditor(first, speak, language) {
   const host = document.createElement('div');
   const add = document.createElement('button');
   add.type = 'button';
@@ -24,7 +30,12 @@ export function sentenceEditor(first) {
       source.setAttribute('aria-label', `Sentence ${n}`);
       translation.setAttribute('aria-label', `Translation ${n}`);
       row.querySelector('button').setAttribute('aria-label', `Remove sentence ${n}`);
-      translation.oninput = source.oninput = () => { source.required = !!translation.value.trim(); };
+      const play = row.querySelector('.sentence-speaker');
+      play.setAttribute('aria-label', play.title = `Play sentence ${n}`);
+      translation.oninput = source.oninput = () => {
+        source.required = !!translation.value.trim();
+        play.disabled = !source.value.trim();
+      };
       translation.oninput();
     });
   }
@@ -34,10 +45,11 @@ export function sentenceEditor(first) {
     row.innerHTML = `<b aria-hidden="true"></b>
       <textarea rows="1" placeholder="Sentence or example…"></textarea>
       <textarea rows="1" lang="zh" placeholder="Translation…"></textarea>
-      <button type="button">×</button>`;
+      <button type="button">×</button>${sentenceSpeaker(host.children.length)}`;
     const [source, translation] = row.querySelectorAll('textarea');
     source.value = text;
     translation.value = zh;
+    row.querySelector('.sentence-speaker').onclick = event => speak(source.value.trim(), event.currentTarget, language());
     row.querySelector('button').onclick = () => {
       row.remove();
       if (!host.children.length) append();

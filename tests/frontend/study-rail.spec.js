@@ -127,6 +127,31 @@ test('Explain and save a flashcard from the simplified selection menu', async ({
   await expect(lines.nth(1).locator('small')).toHaveText('想去散步吗？');
 });
 
+test('Explain keeps the selected form while Make card saves the full lemma and conjugations', async ({ page }) => {
+  const card = {
+    lemma: 'zin hebben in', meaning: '想要，想来点……', english: 'feel like having',
+    forms: '现在时：heeft / hebben\n过去时：had / hadden\n完成时：heeft gehad',
+  };
+  await page.route('**/api/translate', route => route.fulfill({ json: { ...translation, card } }));
+  await start(page);
+  await select(page);
+  await page.locator('#openLanguageAssistant').click();
+  await expect(page.locator('#assistantSelection')).toHaveText('had zin in');
+  await expect(page.locator('#assistantResult')).toContainText(translation.chinese);
+  await page.locator('#makeCard').click();
+  await expect(page.locator('#studyFront')).toHaveValue(card.lemma);
+  await expect(page.locator('#studySentence')).toHaveValue(sentence);
+  await expect(page.locator('#meaning')).toHaveValue(card.meaning);
+  const note = [card.english, '原文形式：had zin in', card.forms, translation.grammar].join('\n');
+  await expect(page.locator('#note')).toHaveValue(note);
+  await page.locator('#addItem').click();
+  await expect(page.locator('#editor [data-item]')).toHaveText('had zin in');
+  await page.goto('/?view=cards');
+  await expect(page.locator('.flashcard-body strong')).toHaveText(card.lemma);
+  await page.locator('.flashcard-body').click();
+  await expect(page.locator('.flashcard-answer')).toContainText(note);
+});
+
 test('an older explanation cannot overwrite a newer selection or its card', async ({ page }) => {
   let finish;
   const delayed = new Promise(resolve => { finish = resolve; });

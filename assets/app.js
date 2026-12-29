@@ -8,7 +8,7 @@ import { createFloatingMediaObserver } from './media-observer.js';
 import { NotebookSync } from './sync-v2.js';
 import { createEditorAdapter } from './editor-adapter.js';
 import { createStudyRail } from './study-rail.js';
-import { cardSentences, sentenceEditor } from './card-sentences.js';
+import { cardSentences, sentenceEditor, sentenceSpeaker } from './card-sentences.js';
 import { setupHeadingTools, applyHeadingStyles, parseHeadingStyles } from './heading-styles.js';
 import { createPractice } from './practice.js';
 import { createPracticeProgress } from './practice-progress.js';
@@ -787,6 +787,7 @@ if (!FEATURES.conversation) {
 
   // ── 荷兰语句子朗读（通过 Worker 调用官方 Google Cloud TTS）──
   let speakingButton = null;
+  let speechRequest = 0;
   let googleAudio = null;
   let activeAudioUrl = null;
   // 记录每种语言上一次返回的声线，供 Worker 避免连续选择同一声线。
@@ -802,7 +803,9 @@ if (!FEATURES.conversation) {
       notify('请先在“云端设置”中连接语音后端。');
       return;
     }
+    const requestId = ++speechRequest;
     if (googleAudio) {
+      googleAudio.onended = googleAudio.onerror = null;
       googleAudio.pause();
       googleAudio = null;
     }
@@ -826,9 +829,10 @@ if (!FEATURES.conversation) {
         try { message = (await response.json()).error || message; } catch {}
         throw new Error(message);
       }
+      const audioBlob = await response.blob();
+      if (requestId !== speechRequest) return;
       const selectedVoice = response.headers.get('X-TTS-Voice');
       if (selectedVoice) lastTtsVoice[language] = selectedVoice;
-      const audioBlob = await response.blob();
       activeAudioUrl = URL.createObjectURL(audioBlob);
       googleAudio = new Audio(activeAudioUrl);
       googleAudio.onended = () => {
@@ -846,6 +850,7 @@ if (!FEATURES.conversation) {
       };
       await googleAudio.play();
     } catch (error) {
+      if (requestId !== speechRequest) return;
       clearSpeakingState();
       notify(englishErrorMessage(error.message, 'Google Cloud speech is temporarily unavailable. Try again later.'), 'error');
     }
@@ -3446,7 +3451,7 @@ if (!FEATURES.conversation) {
       const lines = cardSentences(item);
       const paired = lines.some(line => line.zh);
       const numbered = lines.map(({ text, zh }, i) =>
-        `<span class="card-line" data-number="${i + 1}." data-user-content lang="${contentLanguage(text, item.language)}">${esc(text)}${zh ? `<small lang="zh">${esc(zh)}</small>` : ''}</span>`).join('');
+        `<span class="card-line" data-number="${i + 1}." data-user-content lang="${contentLanguage(text, item.language)}">${esc(text)}${lines.length > 1 ? sentenceSpeaker(i) : ''}${zh ? `<small lang="zh">${esc(zh)}</small>` : ''}</span>`).join('');
       return `<article class="flashcard" data-review-id="${id}" data-paper-size="small">
         <div class="flashcard-language">${languageName(item.language || 'nl')}</div>
         <details class="flashcard-menu">
@@ -3456,16 +3461,16 @@ if (!FEATURES.conversation) {
             <button class="doc-button doc-destructive" type="button" data-review-delete="${id}">${toolbarIcon('trash')}Delete</button>
           </div>
         </details>
-        <button class="flashcard-body" type="button" data-review-toggle aria-expanded="${isOpen}" aria-controls="review-answer-${id}">
-          <strong lang="${contentLanguage(item.text, item.language)}" data-user-content${[...String(item.text || '')].length > 19 ? ' class="flashcard-long"' : ''}>${esc(item.text)}</strong>
+        <div class="flashcard-body">
+          <button type="button" data-review-toggle aria-expanded="${isOpen}" aria-controls="review-answer-${id}"><strong lang="${contentLanguage(item.text, item.language)}" data-user-content${[...String(item.text || '')].length > 19 ? ' class="flashcard-long"' : ''}>${esc(item.text)}</strong></button>
           ${paired || lines.length > 1 ? numbered : `<span lang="${contentLanguage(item.sentence || '', item.language)}" data-user-content>${esc(item.sentence || 'No original sentence saved')}</span>`}
-        </button>
+        </div>
         <div class="flashcard-answer" id="review-answer-${id}" ${isOpen ? '' : 'hidden'}>
           <span lang="${contentLanguage(item.meaning || '')}" data-user-content>${esc(item.meaning || 'No definition added')}</span>
           ${item.note ? `<span data-user-content>${esc(item.note)}</span>` : ''}
         </div>
         <div class="flashcard-foot">
-          <button class="doc-button doc-ghost doc-icon-button" type="button" data-review-speak="${id}" aria-label="Read original sentence" title="Read original sentence" ${item.sentence ? '' : 'disabled'}>${toolbarIcon('volume-2')}</button>
+          <button class="doc-button doc-ghost doc-icon-button" type="button" data-review-speak="${id}" aria-label="${lines.length > 1 ? 'Read all sentences' : 'Read original sentence'}" title="${lines.length > 1 ? 'Read all sentences' : 'Read original sentence'}" ${item.sentence ? '' : 'disabled'}>${toolbarIcon('volume-2')}</button>
         </div>
       </article>`;
     }).join('') : '<p class="empty">No matching flashcards.</p>';
@@ -3515,7 +3520,7 @@ if (!FEATURES.conversation) {
 
   let editingReviewCardId = null;
 
-  const reviewSentences = sentenceEditor($('#reviewCardSentence'));
+  const reviewSentences = sentenceEditor($('#reviewCardSentence'), speakSentence, () => $('#reviewCardLanguage').value);
   function openReviewCardDialog(item = null) {
     if (item && !editableSyncRecord('card', item.id, item)) return;
     editingReviewCardId = item ? String(item.id) : null;
@@ -3586,12 +3591,13 @@ if (!FEATURES.conversation) {
       save(); render(); renderReviewList();
       return;
     }
-    const speakButton = event.target.closest('[data-review-speak]');
+    const speakButton = event.target.closest('[data-review-speak], [data-sentence-index]');
     if (speakButton) {
-      speakSentence(item.sentence || '', speakButton, item.language || 'nl');
+      const index = speakButton.dataset.sentenceIndex;
+      speakSentence(index === undefined ? item.sentence : cardSentences(item)[index]?.text, speakButton, item.language || 'nl');
       return;
     }
-    const toggleButton = event.target.closest('[data-review-toggle]');
+    const toggleButton = event.target.closest('.flashcard-body')?.querySelector('[data-review-toggle]');
     if (!toggleButton) return;
     const revealing = toggleButton.getAttribute('aria-expanded') !== 'true';
     toggleButton.setAttribute('aria-expanded', String(revealing));

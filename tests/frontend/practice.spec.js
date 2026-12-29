@@ -168,6 +168,16 @@ test('a large collection is capped for daily review but free practice samples wi
 });
 
 test('recognition shows numbered sentences then reveals each translation, meaning and notes', async ({ page }, info) => {
+  const spoken = [];
+  await page.route('**/api/**', route => route.abort());
+  await page.addInitScript(() => {
+    window.Audio = class { async play() { this.onended(); } };
+  });
+  await page.route('**/api/tts', route => {
+    const { text, language } = route.request().postDataJSON();
+    spoken.push([text, language]);
+    return route.fulfill({ contentType: 'audio/mpeg', body: 'audio' });
+  });
   const meaning = 'to be scammed by fake advertisements';
   const sentences = ['Veel mensen worden opgelicht door nepadvertenties op sociale media.', 'Mijn vriend is opgelicht toen hij online een telefoon kocht.'];
   const translations = ['Many people are scammed by fake advertisements on social media.', 'My friend was scammed when he bought a phone online.'];
@@ -181,7 +191,12 @@ test('recognition shows numbered sentences then reveals each translation, meanin
   await page.locator('#reviewCardNote').fill(note);
   await page.locator('#saveReviewCard').click();
   await expect(dialog).toBeHidden();
-  await page.locator('[data-view="practice"]').click();
+  // Enable the mock speech endpoint only after local fixture editing is complete.
+  await page.evaluate(() => {
+    const baseUrl = localStorage.getItem('dutch-transcript-notebook-v2-scope');
+    localStorage.setItem('dutch-transcript-api-config', JSON.stringify({ baseUrl }));
+  });
+  await page.goto('/?view=practice');
   const view = page.locator('#practiceView');
   await view.getByText(/Learn new words/).click();
   await expect(view.locator('ol li')).toHaveText(sentences);
@@ -189,7 +204,13 @@ test('recognition shows numbered sentences then reveals each translation, meanin
   await expect(view).not.toContainText(meaning);
   await expect(view).not.toContainText(translations[0]);
   await expect(view).not.toContainText('Vocabulary');
-  await page.keyboard.press('Enter');
+  await view.getByRole('button', { name: 'Play sentence 2' }).click();
+  await expect.poll(() => spoken.length).toBe(1);
+  await view.getByText('Show answer').click();
+  await view.getByText('Play word').click();
+  await expect.poll(() => spoken.length).toBe(2);
+  await view.getByRole('button', { name: 'Play sentence 1' }).click();
+  await expect.poll(() => spoken).toEqual([[sentences[1], 'nl'], ['opgelicht worden door nepadvertenties', 'nl'], [sentences[0], 'nl']]);
   await expect(view.locator('ol li small')).toHaveText(translations);
   await expect(view.locator('.pr-gloss')).toHaveText(meaning);
   await expect(view.locator('.pr-gloss')).toHaveCSS('color', 'rgb(52, 100, 78)');

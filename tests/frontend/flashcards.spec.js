@@ -40,7 +40,7 @@ test('flashcard visual views and independent controls', async ({ page, baseURL }
   await page.screenshot({ path: test.info().outputPath('flashcards-card.png') });
   await cards.filter({ has: page.locator('.flashcard-long') }).first().screenshot({ path: test.info().outputPath('flashcard-long.png') });
 
-  const body = first.locator('.flashcard-body');
+  const body = first.locator('[data-review-toggle]');
   await body.press('Enter');
   await expect(first.getByText(samples[0][3])).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('flashcard-details.png') });

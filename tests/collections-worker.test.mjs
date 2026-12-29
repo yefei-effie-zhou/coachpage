@@ -204,6 +204,33 @@ afterEach(() => {
   while (opened.length) opened.pop().close();
 });
 
+test('translation separates the inflected explanation from the dictionary card', async () => {
+  env.DEEPSEEK_API_KEY = 'test';
+  const accessFetch = globalThis.fetch;
+  const card = { lemma: 'oplichten', meaning: '诈骗', english: 'to scam',
+    forms: '现在时：licht op / lichten op\n过去时：lichtte op / lichtten op\n完成时：heeft opgelicht' };
+  const answer = { card, english: 'scammed', chinese: '被骗了', grammar: '过去分词，原句为被动语态。',
+    context: '他被骗了。', examples: [
+      { text: 'Hij licht me op.', zh: '他骗我。' },
+      { text: 'Zij lichtten hem op.', zh: '他们骗了他。' },
+      { text: 'Ze heeft me opgelicht.', zh: '她骗了我。' },
+    ] };
+  let prompt;
+  globalThis.fetch = async (url, options) => {
+    if (url !== 'https://api.deepseek.com/chat/completions') return accessFetch(url, options);
+    prompt = JSON.parse(options.body).messages[0].content;
+    return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
+  };
+  const { payload, response } = await call('/api/translate', {
+    method: 'POST', body: { text: 'opgelicht', sentence: 'Hij is opgelicht.', language: 'nl' },
+  });
+  assert.equal(response.status, 200);
+  assert.match(prompt, /separable verbs/);
+  assert.deepEqual(payload.card, card);
+  assert.equal(payload.chinese, answer.chinese);
+  assert.deepEqual(payload.examples, answer.examples);
+});
+
 test('Cloudflare Access is mandatory and CORS rejects an unapproved origin', async () => {
   const missing = await call('/api/session', { assertion: '' });
   assert.equal(missing.response.status, 401);
