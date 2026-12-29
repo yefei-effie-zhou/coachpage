@@ -412,10 +412,16 @@ paper-style-picker summary { cursor: pointer; }
 }
 paper-style-picker [hidden] { display: none !important; }
 
-/* Flashcards use their own compact surfaces. */
+/* Document and flashcard lists sit directly on the desk. */
+body[data-active-view="history"] .app #mainContent > #archiveView:has(#archiveListHeader:not([hidden])),
 body[data-active-view="cards"] .app #mainContent > #reviewView {
   background: transparent; border: 0; box-shadow: none; padding: 0 5px 20px;
 }
+#archiveView:has(#archiveListHeader:not([hidden])) {
+  /* The reader shares this host and sets its paper texture inline. */
+  background-image: none !important;
+}
+#archiveListHeader :is(.archive-search, .archive-dropdown select) { background-color: var(--desk-sheet); }
 #reviewView .review-page { container: flashcards / inline-size; padding: 0; }
 .flashcards-heading, .flashcards-heading .review-page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .flashcards-heading { justify-content: space-between; margin-bottom: 12px; }

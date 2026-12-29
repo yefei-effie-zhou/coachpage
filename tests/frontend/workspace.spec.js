@@ -204,6 +204,11 @@ test('Documents search, layout, reader, update, export and trash', async ({ page
   await createDocument(page, 'Another note');
   await page.locator('[data-view="history"]').click();
   await expect(page.locator('.archive-file-row')).toHaveCount(2);
+  const documents = page.locator('#archiveView');
+  await expect(documents).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(documents).toHaveCSS('background-image', 'none');
+  await expect(documents).toHaveCSS('box-shadow', 'none');
+  await documents.screenshot({ path: test.info().outputPath('documents-desk.png') });
   await expect(page).toHaveTitle('Raven · Language Workspace');
   await expect(page.locator('#archiveClearFilters')).toBeHidden();
   await expect(page.locator('#archiveSelectionBar')).toBeHidden();
@@ -218,7 +223,9 @@ test('Documents search, layout, reader, update, export and trash', async ({ page
   await expect(page.locator('#archiveDates')).toHaveAttribute('data-layout', 'grid');
   await row.locator('.archive-file-summary').click();
   await expect(page.locator('.archive-transcript')).toHaveText(multilingualText);
+  await expect(documents).not.toHaveCSS('background-image', 'none');
   await page.locator('#backToArchiveList').click();
+  await expect(documents).toHaveCSS('background-image', 'none');
   await row.locator('summary[data-menu-archive-id]').click();
   await row.getByRole('button', { name: 'View details' }).click();
   await expect(page.locator('#archiveDetails')).toBeVisible();
