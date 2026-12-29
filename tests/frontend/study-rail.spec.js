@@ -35,6 +35,86 @@ async function select(page, text = 'had zin in') {
   await expect(page.locator('#selectionPop')).toBeVisible();
 }
 
+test('Japanese margin aligns saved marks, avoids sticky tools and survives both reader modes', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1330, height: 920 });
+  await page.addInitScript(() => localStorage.setItem('coachpage-system-font', 'rounded'));
+  await page.route('**/api/translate', route => {
+    const { text } = route.request().postDataJSON();
+    return route.fulfill({ json: {
+      chinese: text === 'だけで' ? '只是……，这里指唯独没有三年级。' : '吹走；吹飞',
+      english: text === 'だけで' ? 'only' : 'blow away; sweep away',
+      grammar: '「吹きとばせ」是五段动词「吹き飛ばす」的命令形。',
+      context: '把青核桃也一起吹走吧。',
+      card: { lemma: text === 'だけで' ? text : '吹き飛ばす' },
+      examples: [{ text: '強い風が帽子を吹き飛ばした。', zh: '大风吹走了帽子。' },
+        { text: '台風が屋根を吹き飛ばした。', zh: '台风掀飞了屋顶。' },
+        { text: '笑って不安を吹き飛ばそう。', zh: '用笑声驱散不安吧。' }],
+    } });
+  });
+  await start(page);
+  await page.locator('#editorLanguageLabel').click();
+  await page.locator('label:has([data-language="ja"])').click();
+  await page.locator('#docTitle').fill('風の又三郎');
+  const editor = page.locator('#editorMount .tiptap');
+  await editor.fill(['どっどど　どどうど　どどうど　どどう', '青いくるみも吹きとばせ', 'すっぱいかりんも吹きとばせ',
+    'どっどど　どどうど　どどうど　どどう', '谷川の岸に小さな学校がありました。',
+    '教室はたった一つでしたが生徒は三年生がないだけで、あとは一年から六年までみんなありました。',
+    '運動場もテニスコートのくらいでしたが、すぐうしろは栗の木のあるきれいな草山のすそで、運動場のすみにはごぼごぼつめたい水を噴く岩穴もあったのです。',
+    ...Array(18).fill('どっどど　どどうど　どどうど　どどう')].join('\n'));
+  const analyzer = page.locator('#japaneseAnalyzer');
+  const notes = page.locator('.margin-note');
+  const first = notes.first();
+  const aligned = async mark => {
+    await expect.poll(async () => Math.abs((await first.locator('strong').boundingBox()).y - (await mark.boundingBox()).y)).toBeLessThan(6);
+    expect((await first.boundingBox()).x).toBeGreaterThan((await mark.boundingBox()).x);
+  };
+  for (const text of ['吹きとばせ', 'だけで']) {
+    await select(page, text);
+    await page.locator('#openLanguageAssistant').click();
+    await page.locator('#makeCard').click();
+    await page.locator('#addItem').click();
+    await expect(page.locator('#languageAssistant')).toBeHidden();
+  }
+  await expect(notes).toHaveCount(2);
+  await expect(first).toContainText('吹き飛ばす');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await aligned(editor.locator('[data-item]').first());
+  await page.screenshot({ path: info.outputPath('margin-editor.png') });
+  await page.evaluate(() => window.scrollTo(0, 230));
+  await expect.poll(async () => (await analyzer.boundingBox()).y).toBeLessThan(20);
+  await select(page, '吹きとばせ');
+  await page.locator('#openLanguageAssistant').click();
+  await expect(page.locator('#makeCard')).toBeEnabled();
+  const assistant = page.locator('#languageAssistant');
+  await expect.poll(async () => {
+    const rect = await assistant.boundingBox();
+    return (await first.boundingBox()).y - rect.y - rect.height;
+  }).toBeGreaterThan(3);
+  await page.screenshot({ path: info.outputPath('margin-explain.png') });
+  await first.locator('summary').evaluate(el => el.click());
+  await expect.poll(async () => {
+    const rect = await first.boundingBox();
+    return (await notes.last().boundingBox()).y - rect.y - rect.height;
+  }).toBeGreaterThan(3);
+  await first.locator('summary').evaluate(el => el.click());
+  await page.locator('#closeLanguageAssistant').click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await aligned(editor.locator('[data-item]').first());
+  await page.locator('#saveAsNewBtn').click();
+  await page.locator('[data-view="history"]').click();
+  await page.locator('.archive-file-row').first().click();
+  await expect(analyzer).toBeHidden();
+  await expect(page.locator('.archive-annotations')).toHaveCount(0);
+  await aligned(page.locator('.archive-transcript [data-item]').first());
+  await page.screenshot({ path: info.outputPath('margin-reader.png') });
+  await page.locator('#toggleContextReading').click();
+  await aligned(page.locator('[data-context-card-id]').first());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#marginToggle').click();
+  await expect(first).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 test('Explain and save a flashcard from the simplified selection menu', async ({ page }, info) => {
   let requests = 0;
   await page.route('**/api/translate', route => {
@@ -97,6 +177,8 @@ test('Explain and save a flashcard from the simplified selection menu', async ({
   await page.locator('#addItem').click();
   await expect(rail).toBeHidden();
   await expect(page.locator('#editor [data-item]')).toHaveText('had zin in');
+  await expect(page.locator('.margin-note')).toContainText('Wanted coffee');
+  await expect(page.locator('#japaneseAnalyzer')).toBeHidden();
   await page.reload();
   await expect(page.locator('#editor [data-item]')).toHaveText('had zin in');
   await page.locator('[data-view="cards"]').click();

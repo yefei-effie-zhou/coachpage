@@ -421,14 +421,21 @@ body[data-active-view="cards"] .app #mainContent > #reviewView {
   /* The reader shares this host and sets its paper texture inline. */
   background-image: none !important;
 }
-#archiveListHeader :is(.archive-search, .archive-dropdown select) { background-color: var(--desk-sheet); }
+#archiveListHeader :is(.archive-search, .archive-dropdown select),
+#reviewView .review-list-toolbar :is(input,select) {
+  background: var(--desk-sheet);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px;
+  font: inherit;
+}
 #reviewView .review-page { container: flashcards / inline-size; padding: 0; }
 .flashcards-heading, .flashcards-heading .review-page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .flashcards-heading { justify-content: space-between; margin-bottom: 12px; }
 .flashcards-heading h2 { margin: 0; font: 700 clamp(25px, 3vw, 39px)/1.2 var(--desk-type); }
 .flashcards-heading .count { font-size: 13px; vertical-align: middle; }
 #reviewView .review-list-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-#reviewView .review-list-toolbar :is(input,select) { min-width: 0; width: 100%; background: var(--desk-sheet); font: inherit; }
+#reviewView .review-list-toolbar :is(input,select) { min-width: 0; width: 100%; }
 #reviewView .flashcard-layouts { display: inline-flex; }
 #reviewView .flashcard-layouts [aria-pressed="true"] { background: var(--desk-marker); }
 #reviewList { --paper-columns: 1; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 17px; padding: 4px 3px; }
@@ -448,7 +455,10 @@ body[data-active-view="cards"] .app #mainContent > #reviewView {
 }
 .flashcard {
   position: relative; isolation: isolate; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 5px; padding: 12px 14px; color: var(--ll-ink);
+  column-gap: 5px; padding: 12px 14px;
+}
+#archiveDates .archive-file-row, .flashcard {
+  color: var(--ll-ink);
   background: #fcfbf7; border: 1px solid #554e3b26; border-radius: 7px; box-shadow: 0 1px 3px #19393112;
 }
 .flashcard:has(.flashcard-menu[open]) { z-index: 2; }
@@ -470,7 +480,7 @@ body[data-active-view="cards"] .app #mainContent > #reviewView {
 #reviewView :is(.flashcard,.flashcard-layouts) .doc-icon-button svg { width: 17px; height: 17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
 .flashcard [data-review-speak].playing { background: var(--desk-marker); }
 .flashcard :is(button,summary):focus-visible { outline: 2px solid var(--desk-link); outline-offset: 2px; }
-#reviewList[data-layout="list"] { gap: 9px; }
+#archiveDates[data-layout="list"], #reviewList[data-layout="list"] { gap: 9px; }
 #reviewList[data-layout="list"] .flashcard {
   grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; column-gap: 10px; padding: 5px 10px;
 }

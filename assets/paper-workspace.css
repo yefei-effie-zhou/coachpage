@@ -312,8 +312,8 @@ body[data-active-view] .app .btn.primary:hover { background-color: #edb391; }
   --file-menu-column: 36px;
   --file-row-hover: #eef6ef;
   --file-content-font: var(--raven-content-font);
-  --file-preview-ink: #485650;
-  --file-meta-ink: #4f5e57;
+  --file-preview-ink: #413b35;
+  --file-meta-ink: #43544d;
   gap: 12px;
 }
 .app #mainContent > #archiveView { background: var(--desk-sheet); }
@@ -407,24 +407,17 @@ body[data-active-view] .app .btn.primary:hover { background-color: #edb391; }
 #archiveSearch {
   width: 100%;
   min-width: 0;
-  min-height: 32px;
-  padding: 3px 0;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 13px;
+  font: inherit;
 }
 .archive-filter-controls { gap: 5px; }
 .archive-dropdown { min-width: 0; }
 .archive-dropdown select {
   max-width: 100%;
-  min-height: 32px;
-  padding: 3px 4px;
-  border: 0;
-  border-radius: var(--desk-radius);
-  background: transparent;
   color: var(--ink);
-  font-size: 13px;
   cursor: pointer;
 }
 .archive-dropdown select:hover { background-color: var(--file-wash); }
@@ -475,10 +468,6 @@ body[data-active-view] .app .btn.primary:hover { background-color: #edb391; }
   position: relative;
   min-width: 0;
   padding: 8px 10px;
-  border: 0;
-  border-radius: 5px;
-  background: #fff;
-  box-shadow: none;
   cursor: pointer;
 }
 #archiveDates[data-layout="list"] .archive-file-row {
@@ -910,9 +899,7 @@ body[data-active-view] .app .btn.primary:hover { background-color: #edb391; }
   #archiveView .archive-heading { margin-bottom: 9px; }
   #archiveView .archive-heading h2 { font-size: clamp(21px, 2.25vw, 30px); }
   #archiveView .archive-filters { margin-top: 9px; }
-  #archiveView :is(.archive-dropdown select, #archiveSearch) { min-height: 29px; }
   #archiveView .doc-button { min-height: 29px; }
-  #archiveDates[data-layout="list"] { gap: 5px; }
   #archiveDates[data-layout="list"] .archive-file-row { padding-block: 7px; }
   #archiveDates .archive-name { font-size: var(--file-title-size); }
   #archiveDates .archive-file-summary { font-size: var(--file-preview-size); }

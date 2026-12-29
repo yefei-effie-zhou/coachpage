@@ -208,6 +208,9 @@ test('Documents search, layout, reader, update, export and trash', async ({ page
   await expect(documents).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(documents).toHaveCSS('background-image', 'none');
   await expect(documents).toHaveCSS('box-shadow', 'none');
+  await expect(documents.locator('.archive-search')).toHaveCSS('border-radius', '10px');
+  await expect(documents.locator('.archive-file-row').first()).toHaveCSS('border-radius', '7px');
+  await expect(documents.locator('.archive-file-row').first()).toHaveCSS('background-color', 'rgb(252, 251, 247)');
   await documents.screenshot({ path: test.info().outputPath('documents-desk.png') });
   await expect(page).toHaveTitle('Raven · Language Workspace');
   await expect(page.locator('#archiveClearFilters')).toBeHidden();

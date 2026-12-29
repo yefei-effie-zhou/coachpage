@@ -181,30 +181,6 @@
       <div class="document-save-actions" role="group" aria-label="Document saving">
         <span class="status" id="saveStatus" data-state="idle" role="status" aria-live="polite"><span class="local-save-dot" aria-hidden="true"></span><span class="save-status-copy">Unsaved</span></span>
       </div>
-      <section class="panel ja-analyzer" id="japaneseAnalyzer" aria-labelledby="japaneseAnalyzerTitle" hidden>
-        <div class="ja-analyzer-head">
-          <div><h2 id="japaneseAnalyzerTitle">Analyze</h2><p>View words, readings, parts of speech and meanings.</p></div>
-          <button class="btn" id="toggleJapaneseAnalyzer" type="button">Collapse</button>
-        </div>
-        <div id="japaneseAnalyzerBody">
-          <div class="ja-analyzer-input">
-            <label class="sr-only" for="japaneseAnalyzerText">Japanese text to analyze</label>
-            <textarea id="japaneseAnalyzerText" name="japanese_text" maxlength="2000" autocomplete="off" placeholder="Enter Japanese or use a text selection…"></textarea>
-            <button class="btn" id="useJapaneseSelection" type="button">Use selection</button>
-            <button class="btn primary" id="analyzeJapanese" type="button">Analyze</button>
-          </div>
-          <div class="ja-analyzer-options">
-            <label><input id="showJapaneseFurigana" name="show_furigana" type="checkbox" checked> Show furigana</label>
-            <label><input id="showJapaneseRomaji" name="show_romaji" type="checkbox" checked> Show romaji</label>
-          </div>
-          <div class="ja-analysis-result" id="japaneseAnalysisResult" hidden>
-            <p class="ja-translation" id="japaneseTranslation"></p>
-            <div class="ja-tokens" id="japaneseTokens"></div>
-            <div class="ja-word-detail" id="japaneseWordDetail" hidden></div>
-          </div>
-          <div class="ja-analyzer-status" id="japaneseAnalyzerStatus" role="status" aria-live="polite"></div>
-        </div>
-      </section>
       <div class="media-switcher" id="mediaSwitcher" hidden>
         <div class="media-tabs" role="tablist" aria-label="Media type"><button class="active" id="showVideoMedia" type="button" role="tab">Video</button><button id="showAudioMedia" type="button" role="tab">Audio</button></div>
         <button class="media-close" id="closeMediaPanel" type="button" aria-label="Close media settings">×</button>
@@ -617,6 +593,34 @@
       </section>
     </main>
     <div class="desk-right" id="notebookRight">
+    <div id="documentMargin" hidden>
+      <button type="button" id="marginToggle" aria-expanded="false" aria-controls="marginContents">Annotations</button>
+      <div id="marginContents">
+      <div id="marginTools">
+      <section class="desk-paper ja-analyzer" id="japaneseAnalyzer" aria-labelledby="japaneseAnalyzerTitle" hidden>
+        <div class="ja-analyzer-head">
+          <h2 id="japaneseAnalyzerTitle">Analyzer</h2>
+          <button id="toggleJapaneseAnalyzer" type="button" aria-controls="japaneseAnalyzerBody" aria-expanded="true" aria-label="Collapse analyzer"></button>
+        </div>
+        <div id="japaneseAnalyzerBody">
+          <label class="sr-only" for="japaneseAnalyzerText">Japanese text to analyze</label>
+          <textarea id="japaneseAnalyzerText" name="japanese_text" rows="2" maxlength="2000" autocomplete="off" placeholder="Enter Japanese…"></textarea>
+          <div class="ja-analyzer-options">
+            <label><input id="showJapaneseFurigana" name="show_furigana" type="checkbox" checked> Furigana</label>
+            <label><input id="showJapaneseRomaji" name="show_romaji" type="checkbox" checked> Romaji</label>
+          </div>
+          <div class="ja-analyzer-input">
+            <button class="btn" id="useJapaneseSelection" type="button">Use selection</button>
+            <button class="btn primary" id="analyzeJapanese" type="button">Analyze</button>
+          </div>
+          <div class="ja-analysis-result" id="japaneseAnalysisResult" hidden>
+            <p class="ja-translation" id="japaneseTranslation"></p>
+            <div class="ja-tokens" id="japaneseTokens"></div>
+            <div class="ja-word-detail" id="japaneseWordDetail" hidden></div>
+          </div>
+          <div class="ja-analyzer-status" id="japaneseAnalyzerStatus" role="status" aria-live="polite"></div>
+        </div>
+      </section>
     <aside class="desk-paper study-rail" id="languageAssistant" aria-label="Language assistant" tabindex="-1" hidden>
       <div class="study-controls">
         <span id="explainHeading">Explain</span>
@@ -658,6 +662,10 @@
         </div>
       </form>
     </aside>
+      </div>
+      <aside id="marginNotes" aria-label="Annotations" data-user-content></aside>
+      </div>
+    </div>
     <aside class="desk-paper desk-outline" id="notebookOutline" hidden>
       <h2 id="notebookOutlineTitle">On this page</h2>
       <nav id="notebookOutlineLinks" aria-labelledby="notebookOutlineTitle"></nav>

@@ -8,6 +8,7 @@ import { createFloatingMediaObserver } from './media-observer.js';
 import { NotebookSync } from './sync-v2.js';
 import { createEditorAdapter } from './editor-adapter.js';
 import { createStudyRail } from './study-rail.js';
+import { createDocumentMargin } from './document-margin.js';
 import { cardSentences, sentenceEditor, sentenceSpeaker } from './card-sentences.js';
 import { setupHeadingTools, applyHeadingStyles, parseHeadingStyles } from './heading-styles.js';
 import { createPractice } from './practice.js';
@@ -220,6 +221,7 @@ if (!FEATURES.conversation) {
 
   function applyEditorMode() {
     const reading = state.editorMode === 'read';
+    if (reading) studyRail.close();
     const canEdit = !editor.classList.contains('is-blank');
     setEditorEditable(canEdit && !reading);
     editor.classList.toggle('reading-mode', reading);
@@ -365,6 +367,7 @@ if (!FEATURES.conversation) {
   function applySiteFontScale() {
     const scale = effectiveSiteFontScale(), percent = Math.round(scale * 100);
     document.body.style.zoom = String(scale);
+    document.body.style.setProperty('--site-zoom', String(scale));
     siteFontScaleInput.value = percent;
     $('#siteFontScaleValue').textContent = `${percent}%${state.siteFontScale == null ? (state.displayLanguage === 'en' ? ' · Default' : ' · 默认') : ''}`;
   }
@@ -1371,6 +1374,7 @@ if (!FEATURES.conversation) {
   }
 
   function render() {
+    queueNotebookOutline();
     const items = activeCards();
     $('#allNum').textContent = items.length;
     $('#cardListCount').textContent = state.items.length;
@@ -1558,6 +1562,9 @@ if (!FEATURES.conversation) {
   function contextReadingHtml(documentRecord, annotations) {
     const source = document.createElement('div');
     source.innerHTML = documentRecord.html || '';
+    // A card can use the dictionary form while the marked word is inflected.
+    const forms = new Map([...source.querySelectorAll('[data-item]')].map(node => [node.dataset.item, node.textContent]));
+    const marked = annotations.map(item => ({ ...item, text: forms.get(String(item.id)) || item.text }));
     const headings = [...source.querySelectorAll('h1,h2,h3,h4,h5,h6')];
     let passageCount = 0;
     const sections = [null, ...headings].map((heading, index) => {
@@ -1571,7 +1578,7 @@ if (!FEATURES.conversation) {
       const title = heading?.textContent.trim();
       const marker = title ? `<${heading.localName}>${esc(title)}</${heading.localName}>` : '';
       return marker + splitArchiveIntoPassages(fragment.innerHTML).map(passage =>
-        `<section class="context-passage"><span class="context-passage-number">${++passageCount}</span><p>${contextPassageHtml(passage, annotations)}</p></section>`
+        `<section class="context-passage"><span class="context-passage-number">${++passageCount}</span><p>${contextPassageHtml(passage, marked)}</p></section>`
       ).join('');
     }).join('');
     if (!sections) return '<div class="empty">This document has no readable text.</div>';
@@ -1580,6 +1587,7 @@ if (!FEATURES.conversation) {
   }
 
   function showArchiveCardEditor(annotation, anchor, documentRecord) {
+    if (!FEATURES.dailyReview) return documentMargin.focusAnnotation(annotation.id);
     const item = archiveCard(annotation);
     const existing = $('#archiveReader').querySelector('.archive-card-editor');
     if (existing) existing.remove();
@@ -1619,10 +1627,6 @@ if (!FEATURES.conversation) {
     const audio = isNhkEasyArticleUrl(audioUrl)
       ? `<div class="archive-audio"><strong>NHK 原网页音频</strong><br><button class="btn primary" type="button" data-open-nhk-page="${esc(audioUrl)}">打开 NHK 播放窗口</button></div>`
       : validAudioUrl(audioUrl) ? `<div class="archive-audio"><audio controls preload="metadata" src="${esc(audioUrl)}"></audio><a class="video-link" href="${esc(audioUrl)}" target="_blank" rel="noopener noreferrer">在新窗口打开音频</a></div>` : '';
-    const annotationHtml = annotations.length ? annotations.map((item, index) => `
-      <button class="meaning-toggle" type="button" data-meaning-index="${index}" aria-expanded="false"><strong data-user-content>${esc(item.text)}</strong> · View definition</button>
-      <div class="meaning-detail"><strong>Chinese:</strong> <span lang="${contentLanguage(item.meaning || '')}" data-user-content>${esc(item.meaning || 'No definition added')}</span><br><strong>Original sentence:</strong> <span lang="${contentLanguage(item.sentence || '', item.language)}" data-user-content>${esc(item.sentence || 'No original sentence saved')}</span>${item.note ? `<br><strong>Note:</strong> <span data-user-content>${esc(item.note)}</span>` : ''}</div>
-    `).join('') : '<div class="empty">No annotations were saved with this document.</div>';
     target.innerHTML = `
       <div class="archive-reader-head">
         <div class="raven-toolbar document-controls" role="group" aria-label="Document actions">
@@ -1653,7 +1657,6 @@ if (!FEATURES.conversation) {
       ${audio}
       <div class="archive-transcript"${reading ? ' hidden' : ''}>${document.html || '<p>No text saved.</p>'}</div>
       <section class="archive-context-reading" id="archiveContextReading"${reading ? '' : ' hidden'}>${reading ? contextReadingHtml(document, annotations) : ''}</section>
-      <section class="archive-annotations"><h3>标注释义</h3>${annotationHtml}</section>
     `;
     const headingStyles = parseHeadingStyles(document.html).styles;
     target.querySelectorAll('.archive-transcript, .archive-context-reading').forEach(container => {
@@ -1702,9 +1705,6 @@ if (!FEATURES.conversation) {
     $('#deleteArchive').onclick = async event => {
       if (await removeArchive(document.id, event.currentTarget)) closeArchiveReader();
     };
-    target.querySelectorAll('.meaning-toggle').forEach(button => button.onclick = () => {
-      button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
-    });
     target.querySelectorAll('.archive-highlight').forEach(highlight => highlight.onclick = () => {
       const annotation = annotations.find(item => String(item.id) === String(highlight.dataset.item));
       if (annotation) showArchiveCardEditor(annotation, highlight, document);
@@ -1747,6 +1747,12 @@ if (!FEATURES.conversation) {
       highlight.tabIndex = 0;
       highlight.setAttribute('role', 'button');
       highlight.setAttribute('aria-label', `${item.text}：${meaning}`);
+      highlight.onkeydown = event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          highlight.click();
+        }
+      };
       highlight.dataset.meaning = details;
     });
   }
@@ -2414,7 +2420,8 @@ if (!FEATURES.conversation) {
     editorAdapter.refreshPlaceholder();
     $('#japaneseAnalyzer').hidden = state.currentLanguage !== 'ja';
     $('#japaneseAnalyzerBody').hidden = !state.japaneseAnalyzerOpen;
-    $('#toggleJapaneseAnalyzer').textContent = state.japaneseAnalyzerOpen ? '收起' : '展开';
+    $('#toggleJapaneseAnalyzer').setAttribute('aria-expanded', String(state.japaneseAnalyzerOpen));
+    $('#toggleJapaneseAnalyzer').setAttribute('aria-label', state.japaneseAnalyzerOpen ? 'Collapse analyzer' : 'Expand analyzer');
   }
 
   document.querySelectorAll('[data-language]').forEach(input => {
@@ -6479,6 +6486,7 @@ if (!FEATURES.conversation) {
     return view;
   }
 
+  const documentMargin = createDocumentMargin({ applyPaperStock });
   const notebookOutline = $('#notebookOutline');
   const notebookOutlineLinks = $('#notebookOutlineLinks');
   const mobileOutline = $('#mobileDocumentOutline');
@@ -6511,13 +6519,16 @@ if (!FEATURES.conversation) {
     const reading = view === 'history' && !reader.hidden;
     const editorVisible = view === 'editor' && !$('#workspace').hidden;
     const transcript = reading ? reader.querySelector('.archive-transcript:not([hidden]), #archiveContextReading:not([hidden])') : null;
+    const record = reading && state.archives.find(item => String(item.id) === selectedArchiveId);
+    const annotations = editorVisible ? archiveAnnotationsFromEditor() : (record?.annotations || []).map(archiveCard);
+    documentMargin.refresh(editorVisible ? editorMount : transcript, annotations);
     outlineHeadings = editorVisible ? editorAdapter.headings() :
       transcript ? [...transcript.querySelectorAll('h1,h2,h3,h4,h5,h6')].map((target, key) => ({
         key, level: Number(target.tagName[1]), label: target.textContent.trim(), target,
       })).filter(entry => entry.label) : [];
     const hasOutline = Boolean(outlineHeadings.length);
     notebookOutline.hidden = !hasOutline;
-    $('#notebookRight').hidden = !editorVisible && !hasOutline;
+    $('#notebookRight').hidden = !editorVisible && !hasOutline && !annotations.length;
     editorOutlineTrigger.hidden = !editorVisible || !hasOutline;
     const readerTrigger = $('#readerOutlineTrigger');
     if (readerTrigger) readerTrigger.hidden = !reading || reader.dataset.reading !== 'true' || !hasOutline;

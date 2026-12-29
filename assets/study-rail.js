@@ -54,6 +54,7 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
 
   function close() {
     current?.request?.abort();
+    if (current && compact.matches) $('marginToggle').setAttribute('aria-expanded', 'false');
     current = pending = null;
     rail.hidden = true;
     pop.style.display = 'none';
@@ -86,7 +87,10 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
     $('explainHeading').hidden = $('studyQuote').hidden = $('explainPanel').hidden = card;
     $('backToExplain').hidden = $('studyCardForm').hidden = !card;
     rail.scrollTop = 0;
-    if (compact.matches) rail.scrollIntoView({ block: 'start' });
+    if (compact.matches) {
+      $('marginToggle').setAttribute('aria-expanded', 'true');
+      requestAnimationFrame(() => rail.scrollIntoView({ block: 'start' }));
+    }
     (card ? $('studyFront') : rail).focus({ preventScroll: true });
   }
 
