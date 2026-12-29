@@ -34,7 +34,7 @@ export function createStudyRail({ editor, pop, sentenceForRange, speakSentence, 
   const $ = id => document.getElementById(id);
   const rail = $('languageAssistant');
   const result = $('assistantResult');
-  const sentences = sentenceEditor($('studySentence'), speakSentence, () => $('studyLanguage').value);
+  const sentences = sentenceEditor($('studySentence'));
   const compact = matchMedia('(max-width: 1080px)');
   let pending, current;
 

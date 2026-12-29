@@ -173,21 +173,21 @@
   padding: 6px 12px 10px;
 }
 :is(#reviewCardForm, #studyCardForm) .study-front-input button:hover { background: #82682212; }
-.flashcard-body .card-line { position: relative; padding-left: 1.45em; }
+.flashcard-body .card-line[data-number] { position: relative; padding-left: 1.45em; }
 .card-line::before { content: attr(data-number); position: absolute; left: 0; color: #866737; font-weight: 600; }
 .card-line small, .card-translation { display: block; font: 400 14px/1.55 var(--raven-content-font); color: #50655d; margin-top: 3px; }
 .flashcard-body [data-review-toggle] { background: none; border: 0; padding: 0; color: inherit; text-align: start; cursor: pointer; }
-.flashcard-body [aria-expanded="false"] ~ .card-line small { display: none; }
-:is(#assistantResult li, #practiceView .pr-recall li, #practiceView .pr-example, .flashcard-body .card-line):has(.sentence-speaker) {
-  position: relative;
-  padding-inline-end: 34px;
-  min-height: 28px;
+#reviewList .flashcard:has([data-review-toggle][aria-expanded="false"]) :is(.flashcard-menu, .flashcard-foot, .word-speaker, .sentence-speaker, .card-line small) {
+  display: none;
 }
-:is(#assistantResult, #practiceView, #reviewList, #reviewCardForm, #studyCardForm) button.sentence-speaker {
-  position: absolute;
-  inset: -3px 0 auto auto;
+.flashcard-term { display: flex; align-items: center; min-width: 0; }
+.flashcard-term [data-review-toggle] { min-width: 0; overflow-wrap: anywhere; }
+:is(#assistantResult, #practiceView, #reviewList) button:is(.sentence-speaker, .word-speaker) {
   display: inline-grid;
   place-items: center;
+  vertical-align: middle;
+  margin-inline-start: 3px;
+  flex-shrink: 0;
   width: 30px;
   height: 30px;
   min-height: 30px;
@@ -198,17 +198,11 @@
   cursor: pointer;
   color: #426057;
 }
-:is(#studyCardForm, #reviewCardForm) .sentence-pair button.sentence-speaker {
-  position: static;
-  grid-area: 2 / 3;
-  width: 26px;
-}
-.sentence-speaker .toolbar-icon { width: 16px; height: 16px; }
-:is(#assistantResult, #practiceView, #reviewList, #reviewCardForm, #studyCardForm) button.sentence-speaker:is(:hover, .playing, :focus-visible) {
+:is(.sentence-speaker, .word-speaker) .toolbar-icon { width: 16px; height: 16px; }
+:is(#assistantResult, #practiceView, #reviewList) button:is(.sentence-speaker, .word-speaker):is(:hover, .playing, :focus-visible) {
   background: #d6ece1;
   color: #19675c;
 }
-.sentence-speaker:disabled { opacity: .4; }
 .study-actions { justify-content: flex-end; flex-wrap: wrap; gap: 6px; font-size: 15px; }
 .study-actions .study-save { background: #1a4947; color: white; padding: 9px 14px; font-weight: 700; }
 .study-actions .study-save:hover { background: #103b39; }

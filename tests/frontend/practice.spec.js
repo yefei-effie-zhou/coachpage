@@ -19,6 +19,8 @@ test('editing a saved card preserves multiline content and keeps actions visible
   await seed(page, 'voorlopig', '他说，这种局面暂时还不会结束。', sentence);
   await page.goto('/?view=cards');
   const edit = async () => {
+    const toggle = page.locator('[data-review-toggle]').first();
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
     await page.locator('.flashcard-menu summary').first().click();
     await page.locator('[data-review-edit]').first().click();
   };
@@ -184,6 +186,7 @@ test('recognition shows numbered sentences then reveals each translation, meanin
   const note = 'Vocabulary:\n- oplichten — to scam, to defraud\n- opgelicht worden — to be scammed\n- nep — fake\n- de advertentie — advertisement\n- de nepadvertentie — fake advertisement';
   await seed(page, 'opgelicht worden door nepadvertenties', meaning, sentences.join('\n'));
   await page.goto('/?view=cards');
+  await page.locator('[data-review-toggle]').click();
   await page.locator('.flashcard-menu summary').click();
   await page.locator('[data-review-edit]').click();
   const dialog = page.locator('#reviewCardDialog');

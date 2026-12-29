@@ -13,7 +13,7 @@ export function cardSentences(card) {
   }).filter(pair => pair.text.trim());
 }
 
-export function sentenceEditor(first, speak, language) {
+export function sentenceEditor(first) {
   const host = document.createElement('div');
   const add = document.createElement('button');
   add.type = 'button';
@@ -30,11 +30,8 @@ export function sentenceEditor(first, speak, language) {
       source.setAttribute('aria-label', `Sentence ${n}`);
       translation.setAttribute('aria-label', `Translation ${n}`);
       row.querySelector('button').setAttribute('aria-label', `Remove sentence ${n}`);
-      const play = row.querySelector('.sentence-speaker');
-      play.setAttribute('aria-label', play.title = `Play sentence ${n}`);
-      translation.oninput = source.oninput = () => {
+      translation.oninput = () => {
         source.required = !!translation.value.trim();
-        play.disabled = !source.value.trim();
       };
       translation.oninput();
     });
@@ -45,11 +42,10 @@ export function sentenceEditor(first, speak, language) {
     row.innerHTML = `<b aria-hidden="true"></b>
       <textarea rows="1" placeholder="Sentence or example…"></textarea>
       <textarea rows="1" lang="zh" placeholder="Translation…"></textarea>
-      <button type="button">×</button>${sentenceSpeaker(host.children.length)}`;
+      <button type="button">×</button>`;
     const [source, translation] = row.querySelectorAll('textarea');
     source.value = text;
     translation.value = zh;
-    row.querySelector('.sentence-speaker').onclick = event => speak(source.value.trim(), event.currentTarget, language());
     row.querySelector('button').onclick = () => {
       row.remove();
       if (!host.children.length) append();

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 const samples = [
   ['en', 'to take stock', 'We paused to take stock of what we had learned.', 'To assess the current situation.'],
-  ['nl', 'voorlopig', 'Voorlopig blijf ik hier nog even zitten.', 'For the time being.'],
+  ['nl', 'voorlopig', 'Voorlopig blijf ik hier nog even zitten.\nIk blijf voorlopig in Nederland wonen.', 'For the time being.'],
   ['ja', '木漏れ日', '窓から木漏れ日が差し込んでいた。', 'Sunlight filtering through leaves.'],
   ['en', 'in the meantime and for as long as it takes', 'In the meantime, I’ll send a short note so everyone knows where we stand.', 'During the interval before something else happens.'],
   ['nl', 'gezellig', 'Het was gezellig aan tafel, ook al kende ik bijna niemand.', 'Warm, friendly, and pleasant.'],
@@ -41,13 +41,14 @@ test('flashcard visual views and independent controls', async ({ page, baseURL }
   await cards.filter({ has: page.locator('.flashcard-long') }).first().screenshot({ path: test.info().outputPath('flashcard-long.png') });
 
   const body = first.locator('[data-review-toggle]');
+  const controls = cards.locator('.word-speaker:visible, .sentence-speaker:visible, .flashcard-foot:visible, .flashcard-menu:visible');
+  await expect(controls).toHaveCount(0);
   await body.press('Enter');
   await expect(first.getByText(samples[0][3])).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('flashcard-details.png') });
-  await body.press('Enter');
   await first.locator('summary').press('Enter');
   await expect(first.getByRole('button', { name: 'Delete' })).toBeVisible();
-  await expect(body).toHaveAttribute('aria-expanded', 'false');
+  await expect(body).toHaveAttribute('aria-expanded', 'true');
   await page.screenshot({ path: test.info().outputPath('flashcard-menu.png') });
   await first.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(page.locator('#reviewCardDialog')).toBeVisible();
@@ -66,6 +67,13 @@ test('flashcard visual views and independent controls', async ({ page, baseURL }
   await expect(cards).toHaveCount(samples.length);
   await expect(first.locator('raven-paper')).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('flashcards-list.png') });
+  await expect(controls).toHaveCount(0);
+  const multi = cards.filter({ hasText: 'voorlopig' });
+  await multi.locator('[data-review-toggle]').click();
+  await expect(multi.locator('.sentence-speaker:visible')).toHaveCount(2);
+  await expect(multi.getByRole('button', { name: 'Play word' })).toBeVisible();
+  await multi.locator('[data-review-toggle]').click();
+  await expect(controls).toHaveCount(0);
 
   await page.locator('#reviewSearch').fill('filtering through leaves');
   await expect(cards).toHaveCount(1);
@@ -73,10 +81,22 @@ test('flashcard visual views and independent controls', async ({ page, baseURL }
   await expect(cards).toHaveCount(0);
   await page.locator('#reviewSearch').clear();
   await expect(cards).toHaveCount(3);
-  await first.getByRole('button', { name: 'Read original sentence' }).click();
-  await expect(body).toHaveAttribute('aria-expanded', 'false');
+  await body.click();
+  await first.getByRole('button', { name: 'Play word' }).click();
+  await first.getByRole('button', { name: 'Play sentence 1' }).click();
+  await expect(first.locator('.flashcard-foot')).toHaveCount(0);
+  const gap = await first.locator('.card-line').evaluate(line => {
+    const range = document.createRange();
+    range.selectNodeContents(line.firstChild);
+    return line.querySelector('button').getBoundingClientRect().left - range.getBoundingClientRect().right;
+  });
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThan(8);
+  await first.screenshot({ path: test.info().outputPath('single-audio.png') });
+  await expect(body).toHaveAttribute('aria-expanded', 'true');
   await page.screenshot({ path: test.info().outputPath('flashcard-speaker.png') });
   const last = cards.last();
+  await last.locator('[data-review-toggle]').click();
   await last.locator('summary').click();
   await last.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.locator('#confirmAccept').click();

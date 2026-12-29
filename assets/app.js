@@ -3449,9 +3449,9 @@ if (!FEATURES.conversation) {
       const id = esc(item.id);
       const isOpen = expanded.has(String(item.id));
       const lines = cardSentences(item);
-      const paired = lines.some(line => line.zh);
-      const numbered = lines.map(({ text, zh }, i) =>
-        `<span class="card-line" data-number="${i + 1}." data-user-content lang="${contentLanguage(text, item.language)}">${esc(text)}${lines.length > 1 ? sentenceSpeaker(i) : ''}${zh ? `<small lang="zh">${esc(zh)}</small>` : ''}</span>`).join('');
+      const numbered = lines.length > 1 || lines.some(line => line.zh);
+      const examples = lines.map(({ text, zh }, i) =>
+        `<span class="card-line"${numbered ? ` data-number="${i + 1}."` : ''} data-user-content lang="${contentLanguage(text, item.language)}">${esc(text)}${sentenceSpeaker(i)}${zh ? `<small lang="zh">${esc(zh)}</small>` : ''}</span>`).join('');
       return `<article class="flashcard" data-review-id="${id}" data-paper-size="small">
         <div class="flashcard-language">${languageName(item.language || 'nl')}</div>
         <details class="flashcard-menu">
@@ -3462,16 +3462,16 @@ if (!FEATURES.conversation) {
           </div>
         </details>
         <div class="flashcard-body">
-          <button type="button" data-review-toggle aria-expanded="${isOpen}" aria-controls="review-answer-${id}"><strong lang="${contentLanguage(item.text, item.language)}" data-user-content${[...String(item.text || '')].length > 19 ? ' class="flashcard-long"' : ''}>${esc(item.text)}</strong></button>
-          ${paired || lines.length > 1 ? numbered : `<span lang="${contentLanguage(item.sentence || '', item.language)}" data-user-content>${esc(item.sentence || 'No original sentence saved')}</span>`}
+          <div class="flashcard-term"><button type="button" data-review-toggle aria-expanded="${isOpen}" aria-controls="review-answer-${id}"><strong lang="${contentLanguage(item.text, item.language)}" data-user-content${[...String(item.text || '')].length > 19 ? ' class="flashcard-long"' : ''}>${esc(item.text)}</strong></button><button type="button" class="word-speaker" data-review-speak="${id}" aria-label="Play word" title="Play word">${toolbarIcon('volume-2')}</button></div>
+          ${examples || '<span>No original sentence saved</span>'}
         </div>
         <div class="flashcard-answer" id="review-answer-${id}" ${isOpen ? '' : 'hidden'}>
           <span lang="${contentLanguage(item.meaning || '')}" data-user-content>${esc(item.meaning || 'No definition added')}</span>
           ${item.note ? `<span data-user-content>${esc(item.note)}</span>` : ''}
         </div>
-        <div class="flashcard-foot">
-          <button class="doc-button doc-ghost doc-icon-button" type="button" data-review-speak="${id}" aria-label="${lines.length > 1 ? 'Read all sentences' : 'Read original sentence'}" title="${lines.length > 1 ? 'Read all sentences' : 'Read original sentence'}" ${item.sentence ? '' : 'disabled'}>${toolbarIcon('volume-2')}</button>
-        </div>
+        ${lines.length > 1 ? `<div class="flashcard-foot">
+          <button class="doc-button doc-ghost doc-icon-button" type="button" data-read-all aria-label="Read all sentences" title="Read all sentences">${toolbarIcon('volume-2')}</button>
+        </div>` : ''}
       </article>`;
     }).join('') : '<p class="empty">No matching flashcards.</p>';
     if (activeId) [...list.children].find(card => card.dataset.reviewId === activeId)?.querySelector(activeControl)?.focus({ preventScroll: true });
@@ -3520,7 +3520,7 @@ if (!FEATURES.conversation) {
 
   let editingReviewCardId = null;
 
-  const reviewSentences = sentenceEditor($('#reviewCardSentence'), speakSentence, () => $('#reviewCardLanguage').value);
+  const reviewSentences = sentenceEditor($('#reviewCardSentence'));
   function openReviewCardDialog(item = null) {
     if (item && !editableSyncRecord('card', item.id, item)) return;
     editingReviewCardId = item ? String(item.id) : null;
@@ -3591,10 +3591,12 @@ if (!FEATURES.conversation) {
       save(); render(); renderReviewList();
       return;
     }
-    const speakButton = event.target.closest('[data-review-speak], [data-sentence-index]');
+    const speakButton = event.target.closest('[data-review-speak], [data-sentence-index], [data-read-all]');
     if (speakButton) {
       const index = speakButton.dataset.sentenceIndex;
-      speakSentence(index === undefined ? item.sentence : cardSentences(item)[index]?.text, speakButton, item.language || 'nl');
+      const text = index !== undefined ? cardSentences(item)[index]?.text :
+        speakButton.hasAttribute('data-read-all') ? item.sentence : item.text;
+      speakSentence(text, speakButton, item.language || 'nl');
       return;
     }
     const toggleButton = event.target.closest('.flashcard-body')?.querySelector('[data-review-toggle]');
@@ -3602,6 +3604,7 @@ if (!FEATURES.conversation) {
     const revealing = toggleButton.getAttribute('aria-expanded') !== 'true';
     toggleButton.setAttribute('aria-expanded', String(revealing));
     itemEl.querySelector('.flashcard-answer').hidden = !revealing;
+    if (!revealing) itemEl.querySelector('.flashcard-menu').open = false;
   };
 
   // ── 今日复习：艾宾浩斯间隔单卡模式 ───────────────
