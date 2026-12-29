@@ -131,7 +131,12 @@ svg.paper-edge, #resourcesView svg.paper-edge[focusable] {
 }
 .desk-stack-top:hover, .desk-stack-top:focus-visible { transform: translateY(-3px); }
 .desk-stack[data-paper-size="large"] .desk-stack-top { padding-block: clamp(15px, 2vw, 28px); }
-.desk-stack-top strong { font-size: clamp(15px, 1.7vw, 22px); overflow-wrap: anywhere; }
+.desk-stack-top strong {
+  font-size: clamp(15px, 1.7vw, 22px);
+  font-weight: 500;
+  -webkit-text-stroke-width: var(--raven-ink-normal);
+  overflow-wrap: anywhere;
+}
 .desk-stack[data-paper-size="large"] strong { font-size: clamp(18px, 2.35vw, 31px); }
 .desk-stack-icon { font-size: 20px; }
 .desk-stack-count { color: #51483d; }
